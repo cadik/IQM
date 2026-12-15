@@ -6,3 +6,11 @@ shaders_out/***.*
 shaders_out/***/*.inc
 *.spv
 .directory
+
+# DeepJSD local dependencies and reference exports.
+/external/deepjsd-reference/
+/tests/deepjsd/__pycache__/
+/tests/deepjsd/**/__pycache__/
+/tools/deepjsd/__pycache__/
+/models/deepjsd/*.pth
+/models/deepjsd/*.pt

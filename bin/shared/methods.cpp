@@ -23,6 +23,8 @@ namespace IQM {
                 return "FLIP";
             case Method::LPIPS:
                 return "LPIPS";
+            case Method::DEEPJSD:
+                return "DEEPJSD";
             default:
                 throw std::runtime_error("unknown method");
         }
