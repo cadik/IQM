@@ -8,7 +8,7 @@
 #include <optional>
 
 IQM::Bin::VulkanInstance::VulkanInstance() {
-    init(false, "");
+    init(true, "");
 }
 
 IQM::Bin::VulkanInstance::VulkanInstance(bool enableValidation, const std::string& preferredDevice, bool requireFloat64) {
@@ -26,7 +26,7 @@ void IQM::Bin::VulkanInstance::init(bool enableValidation, const std::string& pr
         .apiVersion = VK_API_VERSION_1_2,
     };
 
-    auto layers = getLayers();
+    auto layers = enableValidation ? getLayers() : std::vector<const char*>{};
 
     std::vector<const char*> extensions = {
         VK_EXT_DEBUG_UTILS_EXTENSION_NAME,

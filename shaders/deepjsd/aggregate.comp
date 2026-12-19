@@ -1,0 +1,14 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "reference_divide.glsl"
+layout(local_size_x=1) in;
+void main() {
+    precise float sum=0.0;
+    for(uint k=0;k<pc.m;k++) sum=sum+v[pc.ox+k];
+    precise float raw=referenceDivide(sum,float(pc.m));
+    precise float shifted=raw+1.0;
+    v[pc.mean]=raw;
+    precise float logarithm=referenceLog(shifted);
+    v[pc.mean+1]=logarithm<0.0 || isnan(logarithm) ? uintBitsToFloat(0x7fc00000u) : pow(logarithm,0.25);
+}

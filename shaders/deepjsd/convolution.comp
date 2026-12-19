@@ -1,0 +1,38 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "dispatch.glsl"
+layout(local_size_x=64) in;
+layout(std430,set=0,binding=0) readonly buffer Input { float x[]; };
+layout(std430,set=0,binding=1) readonly buffer Weights { float weights[]; };
+layout(std430,set=0,binding=2) readonly buffer Bias { float bias[]; };
+layout(std430,set=0,binding=3) writeonly buffer Output { float y[]; };
+layout(push_constant) uniform Params {uint n,ci,co,h,w,count;} pc;
+void main() {
+    uint t=invocation64();
+    if(t>=pc.count) return;
+    uint px=t%pc.w,py=(t/pc.w)%pc.h,oc=(t/(pc.w*pc.h))%pc.co;
+    uint batch=t/(pc.w*pc.h*pc.co);
+    // Pinned PyTorch2.3.1 one-thread CPU Convolution.cpp use_mkldnn.
+    // oneDNN3.3.6 jit_avx2_conv_kernel_f32: bias at FLAG_IC_FIRST,
+    // ic-block (8, or flat channels<8), kh, kw, channel-in-block.
+    bool referenceBlocked=pc.n>1u || pc.n*pc.ci*pc.h*pc.w>20480u;
+    precise float sum=referenceBlocked ? bias[oc] : 0.0;
+    uint block=referenceBlocked ? min(8u,pc.ci) : 1u;
+    for(uint first=0u;first<pc.ci;first+=block) {
+        for(uint ky=0u;ky<3u;ky++) {
+            int sy=int(py)+int(ky)-1;
+            for(uint kx=0u;kx<3u;kx++) {
+                int sx=int(px)+int(kx)-1;
+                if(sy>=0 && sy<int(pc.h) && sx>=0 && sx<int(pc.w)) {
+                    for(uint lane=0u;lane<block && first+lane<pc.ci;lane++) {
+                        uint ic=first+lane;
+                        uint xi=((batch*pc.ci+ic)*pc.h+uint(sy))*pc.w+uint(sx);
+                        uint wi=((oc*pc.ci+ic)*3u+ky)*3u+kx;
+                        sum=fma(x[xi],weights[wi],sum);
+                    }
+                }
+            }
+        }
+    }
+    y[t]=referenceBlocked ? sum : sum+bias[oc];
+}

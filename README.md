@@ -54,3 +54,136 @@ commandBuffer->end();
 - for FSIM, git submodule with `VkFFT` must be fetched
 - before C++ compilation compile shaders by `./compile_shaders.sh`
 - after compilation copy `lpips.dat` next to executable
+
+## DeepJSD
+
+DeepJSD is an optional full-reference image quality metric implemented
+using Vulkan compute shaders. Lower scores indicate smaller differences
+between the reference and distorted images.
+
+The implementation supports 8-bit RGB PNG images. Image decoding is
+performed on the CPU, while preprocessing, VGG19 feature extraction,
+distribution comparison and score aggregation are performed on the GPU.
+
+### Requirements
+
+- Windows x64
+- C++20 compiler (tested with MSVC)
+- CMake and Ninja
+- Vulkan SDK with glslc
+- Vulkan 1.2 compatible GPU
+- Python, PyTorch and NumPy for model export only
+
+DeepJSD uses FP32 operations and does not require shaderFloat64 support.
+The current implementation uses Windows BCrypt for model integrity checks.
+
+### Build
+
+DeepJSD is disabled by default. To build IQM with only DeepJSD enabled,
+run the following commands from a configured developer terminal:
+
+```powershell
+cmake -S . -B build -G Ninja `
+    -DCMAKE_BUILD_TYPE=Release `
+    -DDEEPJSD=ON `
+    -DSSIM=OFF `
+    -DSVD=OFF `
+    -DFSIM=OFF `
+    -DFLIP=OFF `
+    -DPSNR=OFF `
+    -DLPIPS=OFF
+
+cmake --build build --target IQM
+```
+
+The DeepJSD compute shaders are compiled automatically by CMake and
+placed in `build/deepjsd-shaders`.
+
+DeepJSD can also be compiled together with the existing metrics.
+For such builds, follow the existing legacy shader compilation and
+dependency setup instructions.
+
+### Model preparation
+
+The model weights are not included in the repository. They can be
+generated from the original VGG19 checkpoint using the provided exporter.
+
+The exporter was tested with Python 3.11.9, PyTorch 2.3.1+cpu
+and NumPy 1.26.4.
+
+```powershell
+python -m pip install torch==2.3.1 `
+    --index-url https://download.pytorch.org/whl/cpu
+
+python -m pip install numpy==1.26.4
+
+Invoke-WebRequest `
+    -Uri "https://download.pytorch.org/models/vgg19-dcbb9e9d.pth" `
+    -OutFile "vgg19-dcbb9e9d.pth"
+
+python tools/deepjsd/export_model.py `
+    --checkpoint vgg19-dcbb9e9d.pth `
+    --output models/deepjsd
+```
+
+The output directory must not already exist.
+
+The exporter generates:
+
+- `weights.f32`: packed FP32 weights and biases.
+- `layers.tsv`: convolution layer dimensions and parameter offsets.
+
+The exported model contains 20,024,384 FP32 values and occupies
+80,097,536 bytes.
+
+Expected SHA-256 hashes:
+
+Checkpoint:
+
+```text
+dcbb9e9dad569fff7a846263a77324fc34978fea2bfb039c012d710e1776ae44
+```
+
+Exported weights:
+
+```text
+67f683396338584858049cc98ada0572672670ec5e9665e201caa2608ff45a58
+```
+
+The exporter verifies the checkpoint hash, tensor shapes, data types,
+parameter count and exported model hash. The runtime verifies the
+model weights and layer layout before uploading the parameters to the GPU.
+
+### Usage
+
+```powershell
+.\build\bin\IQM.exe `
+    --method DEEPJSD `
+    --ref reference.png `
+    --input distorted.png `
+    --deepjsd-model models/deepjsd `
+    --deepjsd-shaders build/deepjsd-shaders
+```
+
+Optional arguments:
+
+- `--deepjsd-device SUBSTRING`: select a Vulkan device by name.
+- `--deepjsd-repeat N`: perform repeated evaluations using one loaded model.
+- `--enable-validation`: request Vulkan validation layers when available.
+
+DeepJSD returns a scalar distortion score. Spatial output images and
+colorized maps are not supported by this implementation.
+
+### Reference implementation
+
+The original DeepJSD implementation is available at:
+
+https://github.com/Buka-Xing/Deep-network-based-distribution-measures-for-full-reference-image-quality-assessment
+
+The reference revision used for validation was:
+
+```text
+b2c8993ee2223dae1f5dcee40550fa15d27ca590
+```
+
+Third-party shader license notices are provided in `shaders/deepjsd/`.

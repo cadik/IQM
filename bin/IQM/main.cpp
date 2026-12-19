@@ -63,7 +63,7 @@ void printHelp() {
     << "DEEPJSD (8-bit RGB PNG only, lower score means less difference):\n"
     << "    --deepjsd-model DIR --deepjsd-shaders DIR [--deepjsd-device SUBSTRING]\n"
     << "    --deepjsd-repeat N : sequential evaluations with one model instance (default 1)\n"
-    << "    CPU RGB/255 and reference box downsample; Vulkan VGG19 and metric.\n"
+    << "    CPU PNG decoding; Vulkan preprocessing, VGG19 and metric computation.\n"
     << std::endl;
 }
 
@@ -85,6 +85,22 @@ int main(const int argc, const char **argv) {
 
     if (args->verbose) {
         std::cout << "Selected method: " << IQM::method_name(args->method) << std::endl;
+    }
+
+    if (args->method == IQM::Method::DEEPJSD) {
+#ifdef COMPILE_DEEPJSD
+        try {
+            IQM::Bin::FileMatcher matcher;
+            return IQM::Bin::deepjsd_run(
+                *args, matcher.match(*args));
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << std::endl;
+            return -1;
+        }
+#else
+        std::cerr << "DeepJSD support is not compiled\n";
+        return -1;
+#endif
     }
 
     IQM::Bin::FileMatcher matcher;
@@ -143,14 +159,7 @@ int main(const int argc, const char **argv) {
 #endif
             break;
             case IQM::Method::DEEPJSD:
-#if COMPILE_DEEPJSD
-                try { IQM::Bin::FileMatcher matcher;
-                    return IQM::Bin::deepjsd_run(*args,matcher.match(*args));
-                } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return -1;}
-#else
-                std::cerr<<"DeepJSD support is not compiled\n";return -1;
-#endif
-            break;
+                throw std::logic_error("Unexpected DeepJSD dispatch");
         }
     } catch (const std::exception& e) {
         std::cerr << e.what() << std::endl;

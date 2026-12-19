@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.29)
 project(IQM-LibBase)
 
 add_library(IQM-LibBase STATIC vulkan_runtime.cpp)
+
+if(SSIM OR FLIP OR PSNR OR LPIPS)
+    target_sources(IQM-LibBase PRIVATE colorize.cpp)
+endif()
 add_library(IQM::LibBase ALIAS IQM-LibBase)
 
 find_package(Vulkan REQUIRED)

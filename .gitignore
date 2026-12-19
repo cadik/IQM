@@ -14,3 +14,5 @@ shaders_out/***/*.inc
 /tools/deepjsd/__pycache__/
 /models/deepjsd/*.pth
 /models/deepjsd/*.pt
+/models/deepjsd/weights.f32
+/build_recovery_*/

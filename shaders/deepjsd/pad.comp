@@ -1,0 +1,16 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "dispatch.glsl"
+#include "common.glsl"
+layout(local_size_x=64) in;
+void main() {
+    uint i=invocation64();
+    if(i>=pc.c*pc.hp*pc.wp) return;
+    uint col=i%pc.wp, row=(i/pc.wp)%pc.hp, ch=i/(pc.wp*pc.hp);
+    int srcCol=int(col)-pc.left;
+    bool valid=srcCol>=0 && srcCol<int(pc.w) && row<pc.h;
+    uint src=(ch*pc.h+row)*pc.w+uint(max(srcCol,0));
+    v[pc.ax+i]=valid ? v[pc.ox+src] : 0.0;
+    v[pc.by+i]=valid ? v[pc.oy+src] : 0.0;
+    // Reshape is a view: matrix[i,j] == padded_flat[i*M+j]. No tile permutation.
+}

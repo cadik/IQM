@@ -5,12 +5,12 @@ project(IQM LANGUAGES CXX)
 option(ENABLE_RENDERDOC "Enable RenderDoc capture support" OFF)
 
 # options for methods
-option(SSIM "Compile SSIM Metric" OFF)
-option(SVD "Compile SVD Metric" OFF)
-option(FSIM "Compile FSIM Metric" OFF)
-option(FLIP "Compile FLIP Metric" OFF)
-option(PSNR "Compile PSNR Metric" OFF)
-option(LPIPS "Compile LPIPS Metric" OFF)
+option(SSIM "Compile SSIM Metric" ON)
+option(SVD "Compile SVD Metric" ON)
+option(FSIM "Compile FSIM Metric" ON)
+option(FLIP "Compile FLIP Metric" ON)
+option(PSNR "Compile PSNR Metric" ON)
+option(LPIPS "Compile LPIPS Metric" ON)
 option(DEEPJSD "Compile DeepJSD Metric (Windows, pinned VGG19 export)" OFF)
 
 set(CMAKE_CXX_STANDARD 20)

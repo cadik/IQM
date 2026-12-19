@@ -1,7 +1,7 @@
 #!/bin/bash
 
 searchPath="*shaders/*"
-files=`find $searchPath -type f`
+files=`find $searchPath -type f ! -path "*/deepjsd/*"`
 dirs=`find $searchPath -type d`
 
 rm -rf shaders_out
