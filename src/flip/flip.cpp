@@ -1,3 +1,4 @@
+#include <numbers>
 /*
  * Image Quality Metrics
  * Petr Volf - 2025

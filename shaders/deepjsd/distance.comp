@@ -1,0 +1,34 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "dispatch.glsl"
+#include "common.glsl"
+#include "reference_divide.glsl"
+#include "reference_exp.glsl"
+#include "reference_sqrt.glsl"
+layout(local_size_x=64) in;
+void main() {
+    uint j=invocation64();
+    if(j>=pc.m) return;
+    precise float kp=0.0,kq=0.0,l2=0.0;
+    bool blocks=pc.m>=8u ? j<(pc.m/32u)*32u : j<(pc.m/4u)*4u;
+    precise float ap[4],aq[4],al[4];
+    for(uint k=0u;k<4u;k++) {ap[k]=0.0;aq[k]=0.0;al[k]=0.0;}
+    for(uint k=0u;k<4u;k++) {
+        for(uint r=0u;r<16u;r++) {
+            uint i=blocks ? k*16u+r : r*4u+k;
+            uint t=i*pc.m+j;
+            ap[k]=ap[k]+v[pc.kp+t];aq[k]=aq[k]+v[pc.kq+t];
+            precise float diff=v[pc.ax+t]-v[pc.by+t];
+            precise float square=diff*diff;al[k]=al[k]+square;
+        }
+        kp=kp+ap[k];kq=kq+aq[k];l2=l2+al[k];
+    }
+    precise float js=(kp+kq)/2.0;
+    precise float a=js+10.0;
+    precise float root=referenceSqrt(referenceExp(referenceDivide(-1.0,a)));
+    precise float square=a*a;
+    precise float weight=referenceDivide(1.0,root*square);
+    precise float wl2=l2*weight;
+    v[pc.js+j]=js; v[pc.l2+j]=l2; v[pc.weight+j]=weight;
+    v[pc.combined+j]=js+wl2;
+}

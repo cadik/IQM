@@ -1,0 +1,21 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "dispatch.glsl"
+#include "common.glsl"
+#include "reference_log.glsl"
+#include "reference_tensor_log.glsl"
+layout(local_size_x=64) in;
+void main() {
+    uint t=invocation64();
+    if(t>=64*pc.m) return;
+    precise float p=v[pc.p+t], q=v[pc.q+t];
+    // Pinned CPU tensor.log uses MKL VML_HA; xlogy below uses scalar logf.
+    // Keep these floating-point implementations distinct, as in the reference.
+    precise float lm=referenceTensorLog((p+q)/2.0);
+    // PyTorch 2.3.1 Loss.cpp: xlogy(target,target) - target*input.
+    // xlogy(0,0)=0, but 0*(-Inf) remains NaN, as in upstream.
+    precise float xp=p==0.0 ? 0.0 : p*referenceProbabilityLog(p);
+    precise float xq=q==0.0 ? 0.0 : q*referenceProbabilityLog(q);
+    precise float ap=p*lm, aq=q*lm;
+    v[pc.lm+t]=lm; v[pc.kp+t]=xp-ap; v[pc.kq+t]=xq-aq;
+}

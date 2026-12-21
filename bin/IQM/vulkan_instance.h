@@ -18,6 +18,7 @@ namespace IQM::Bin {
     class VulkanInstance : public IQM::VulkanInstance {
     public:
         VulkanInstance();
+        VulkanInstance(bool enableValidation, const std::string& preferredDevice = "", bool requireFloat64 = false);
 
         std::string selectedDevice;
 
@@ -44,7 +45,8 @@ namespace IQM::Bin {
 
         void waitForFence(const vk::raii::Fence &fence) const override;
     private:
-        void initQueues();
+        void init(bool enableValidation, const std::string& preferredDevice);
+        void initQueues(const std::string& preferredDevice = "");
         static std::vector<const char *> getLayers();
     };
 }

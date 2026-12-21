@@ -32,6 +32,8 @@ IQM::Bin::Args::Args(const unsigned argc, const char *argv[]) {
                 this->method = Method::PSNR;
             } else if (strcmp(argv[i + 1], "LPIPS") == 0) {
                 this->method = Method::LPIPS;
+            } else if (strcmp(argv[i + 1], "DEEPJSD") == 0) {
+                this->method = Method::DEEPJSD;
             } else {
                 throw std::runtime_error("Unknown method");
             }
@@ -86,6 +88,11 @@ IQM::Bin::Args::Args(const unsigned argc, const char *argv[]) {
             i += 1;
             continue;
         }
+        if (strcmp(argv[i], "--enable-validation") == 0) {
+            this->enableValidation = true;
+            i += 1;
+            continue;
+        }
 
         if (i + 1 >= argc) {
             throw std::runtime_error("Missing value argument");
@@ -97,6 +104,9 @@ IQM::Bin::Args::Args(const unsigned argc, const char *argv[]) {
     if (!parsedMethod) {
         throw std::runtime_error("missing method");
     }
+    for(const auto& [key,value]:options)
+        if(key.rfind("--deepjsd-",0)==0 && method!=Method::DEEPJSD)
+            throw std::runtime_error("DeepJSD options require --method DEEPJSD");
     if (!parsedInput) {
         throw std::runtime_error("missing input");
     }

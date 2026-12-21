@@ -10,20 +10,47 @@ add_executable(IQM::profile ALIAS IQM-profile)
 target_include_directories(IQM-profile PUBLIC ../include)
 target_include_directories(IQM-profile SYSTEM PUBLIC ../lib/stb)
 
-target_compile_options(IQM PRIVATE "-Wall;-Wextra")
-target_compile_options(IQM-profile PRIVATE "-Wall;-Wextra")
+if(MSVC)
+    target_compile_options(IQM PRIVATE /W4)
+    target_compile_options(IQM-profile PRIVATE /W4)
+else()
+    target_compile_options(IQM PRIVATE "-Wall;-Wextra")
+    target_compile_options(IQM-profile PRIVATE "-Wall;-Wextra")
+endif()
+
+find_library(IQM_SPIRV_TOOLS_LIBRARY
+    NAMES SPIRV-Tools
+    HINTS "$ENV{VULKAN_SDK}/Lib"
+    REQUIRED
+)
+
+find_library(IQM_SPIRV_TOOLS_OPT_LIBRARY
+    NAMES SPIRV-Tools-opt
+    HINTS "$ENV{VULKAN_SDK}/Lib"
+    REQUIRED
+)
+
+if(WIN32)
+    target_compile_definitions(IQM PRIVATE NOMINMAX)
+    target_compile_definitions(IQM-profile PRIVATE NOMINMAX)
+endif()
+
+find_package(Vulkan REQUIRED)
+
+target_link_libraries(IQM Vulkan::Vulkan)
+target_link_libraries(IQM-profile Vulkan::Vulkan)
 
 find_package(glfw3)
 target_link_libraries(IQM-profile glfw)
 
 target_link_libraries(IQM
-        SPIRV-Tools
-        SPIRV-Tools-opt
+        ${IQM_SPIRV_TOOLS_LIBRARY}
+        ${IQM_SPIRV_TOOLS_OPT_LIBRARY}
 )
 
 target_link_libraries(IQM-profile
-        SPIRV-Tools
-        SPIRV-Tools-opt
+        ${IQM_SPIRV_TOOLS_LIBRARY}
+        ${IQM_SPIRV_TOOLS_OPT_LIBRARY}
 )
 
 if (ENABLE_RENDERDOC)

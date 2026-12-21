@@ -17,6 +17,10 @@
 #include <fstream>
 #include <filesystem>
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
 namespace IQM::Bin {
     struct Match {
         std::string testPath;
@@ -86,8 +90,15 @@ namespace IQM::Bin {
     }
 
     inline std::vector<float> load_model(const std::string &filename) {
-        std::string path = std::filesystem::canonical("/proc/self/exe");
+#if defined(_WIN32)
+        char exePath[MAX_PATH];
+        GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+        std::string path = exePath;
+        path = path.substr(0, path.rfind('\\') + 1);
+#else
+        std::string path = std::filesystem::canonical("/proc/self/exe").string();
         path = path.substr(0, path.rfind('/') + 1);
+#endif
 
         std::ifstream input(path + filename, std::ios::binary);
 

@@ -5,7 +5,17 @@
 
 #include "vulkan_instance.h"
 
+#include <optional>
+
 IQM::Bin::VulkanInstance::VulkanInstance() {
+    init(true, "");
+}
+
+IQM::Bin::VulkanInstance::VulkanInstance(bool enableValidation, const std::string& preferredDevice, bool requireFloat64) {
+    init(enableValidation, preferredDevice);
+}
+
+void IQM::Bin::VulkanInstance::init(bool enableValidation, const std::string& preferredDevice) {
     this->context = vk::raii::Context{};
 
     vk::ApplicationInfo appInfo{
@@ -16,9 +26,9 @@ IQM::Bin::VulkanInstance::VulkanInstance() {
         .apiVersion = VK_API_VERSION_1_2,
     };
 
-    auto layers = getLayers();
+    auto layers = enableValidation ? getLayers() : std::vector<const char*>{};
 
-    std::vector extensions = {
+    std::vector<const char*> extensions = {
         VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
     };
 
@@ -32,7 +42,7 @@ IQM::Bin::VulkanInstance::VulkanInstance() {
 
     this->instance = vk::raii::Instance{this->context, instanceCreateInfo};
 
-    this->initQueues();
+    this->initQueues(preferredDevice);
 }
 
 void IQM::Bin::VulkanInstance::waitForFence(const vk::raii::Fence &fence) const {
@@ -42,15 +52,19 @@ void IQM::Bin::VulkanInstance::waitForFence(const vk::raii::Fence &fence) const 
     }
 }
 
-void IQM::Bin::VulkanInstance::initQueues() {
+void IQM::Bin::VulkanInstance::initQueues(const std::string& preferredDevice) {
     std::optional<vk::raii::PhysicalDevice> physicalDevice;
-    // try to access faster dedicated transfer queue
     int computeQueueIndex = -1;
     int transferQueueIndex = -1;
 
     auto devices = this->instance.enumeratePhysicalDevices();
     for (const auto& device : devices) {
         auto properties = device.getProperties();
+
+        if (!preferredDevice.empty() &&
+            std::string(properties.deviceName.data()).find(preferredDevice) == std::string::npos) {
+            continue;
+        }
 
         physicalDevice = device;
 
@@ -69,8 +83,12 @@ void IQM::Bin::VulkanInstance::initQueues() {
             i++;
         }
 
-        this->selectedDevice = std::string(properties.deviceName);
+        this->selectedDevice = properties.deviceName.data();
         break;
+    }
+
+    if (!physicalDevice.has_value()) {
+        throw std::runtime_error("No suitable Vulkan physical device found");
     }
 
     this->_physicalDevice = physicalDevice.value();
@@ -79,7 +97,7 @@ void IQM::Bin::VulkanInstance::initQueues() {
 
     float queuePriority = 1.0f;
 
-    std::vector queues = {
+    std::vector<vk::DeviceQueueCreateInfo> queues = {
         vk::DeviceQueueCreateInfo{
             .queueFamilyIndex = this->queueFamilyIndex,
             .queueCount = 1,
@@ -92,13 +110,12 @@ void IQM::Bin::VulkanInstance::initQueues() {
         }
     };
 
-    // no dedicated transfer queue found
     bool dedicatedTransferQueue = true;
     if (this->transferQueueFamilyIndex == static_cast<unsigned>(-1)) {
         dedicatedTransferQueue = false;
         this->transferQueueFamilyIndex = this->queueFamilyIndex;
 
-        queues = {
+        queues = std::vector<vk::DeviceQueueCreateInfo>{
             vk::DeviceQueueCreateInfo{
                 .queueFamilyIndex = this->queueFamilyIndex,
                 .queueCount = 1,
@@ -117,10 +134,13 @@ void IQM::Bin::VulkanInstance::initQueues() {
     };
 
     this->_device = vk::raii::Device{this->_physicalDevice, deviceCreateInfo};
-    this->_queue = std::make_shared<vk::raii::Queue>(this->_device.getQueue(this->queueFamilyIndex, 0));
+
+    auto queueHandle = this->_device.getQueue(this->queueFamilyIndex, 0);
+    this->_queue = std::make_shared<vk::raii::Queue>(std::move(queueHandle));
 
     if (dedicatedTransferQueue) {
-        this->transferQueue = std::make_shared<vk::raii::Queue>(this->_device.getQueue(this->transferQueueFamilyIndex, 0));
+        auto transferQueueHandle = this->_device.getQueue(this->transferQueueFamilyIndex, 0);
+        this->transferQueue = std::make_shared<vk::raii::Queue>(std::move(transferQueueHandle));
     } else {
         this->transferQueue = this->_queue;
     }
@@ -130,7 +150,8 @@ void IQM::Bin::VulkanInstance::initQueues() {
         .queueFamilyIndex = static_cast<unsigned>(computeQueueIndex),
     };
 
-    this->commandPool = std::make_shared<vk::raii::CommandPool>(vk::raii::CommandPool{this->_device, commandPoolCreateInfo});
+    auto cmdPool = vk::raii::CommandPool{this->_device, commandPoolCreateInfo};
+    this->commandPool = std::make_shared<vk::raii::CommandPool>(std::move(cmdPool));
 
     vk::CommandBufferAllocateInfo commandBufferAllocateInfo{
         .commandPool = *this->commandPool,
@@ -147,14 +168,16 @@ void IQM::Bin::VulkanInstance::initQueues() {
             .queueFamilyIndex = static_cast<unsigned>(transferQueueIndex),
         };
 
-        this->commandPoolTransfer = std::make_shared<vk::raii::CommandPool>(vk::raii::CommandPool{this->_device, commandPoolCreateInfoTransfer});
+        auto cmdPoolTransfer = vk::raii::CommandPool{this->_device, commandPoolCreateInfoTransfer};
+        this->commandPoolTransfer = std::make_shared<vk::raii::CommandPool>(std::move(cmdPoolTransfer));
 
         commandBufferAllocateInfo = {
             .commandPool = *this->commandPoolTransfer,
             .commandBufferCount = 1,
         };
 
-        this->cmd_bufferTransfer = std::make_shared<vk::raii::CommandBuffer>(std::move(vk::raii::CommandBuffers{this->_device, commandBufferAllocateInfo}.front()));
+        auto bufs2 = vk::raii::CommandBuffers{this->_device, commandBufferAllocateInfo};
+        this->cmd_bufferTransfer = std::make_shared<vk::raii::CommandBuffer>(std::move(bufs2.front()));
     }
 }
 
@@ -167,7 +190,7 @@ std::vector<const char *> IQM::Bin::VulkanInstance::getLayers() {
 
     for (const auto &layer : availableLayers) {
         if (strcmp(layer.layerName,  LAYER_VALIDATION.c_str()) == 0) {
-            std::vector layers = {LAYER_VALIDATION.c_str()};
+            std::vector<const char*> layers = {LAYER_VALIDATION.c_str()};
             return layers;
         }
     }

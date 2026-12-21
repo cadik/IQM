@@ -1,0 +1,24 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "dispatch.glsl"
+#include "common.glsl"
+#include "reference_divide.glsl"
+#include "reference_exp.glsl"
+layout(local_size_x=64) in;
+void main() {
+    uint j=invocation64();
+    if(j>=pc.m) return;
+    precise float mx=v[pc.ax+j], my=v[pc.by+j];
+    for(uint i=1;i<64;i++) { mx=max(mx,v[pc.ax+i*pc.m+j]); my=max(my,v[pc.by+i*pc.m+j]); }
+    precise float sx=0.0, sy=0.0;
+    for(uint i=0;i<64;i++) {
+        uint t=i*pc.m+j;
+        precise float ex=referenceExp(v[pc.ax+t]-mx), ey=referenceExp(v[pc.by+t]-my);
+        v[pc.p+t]=ex; v[pc.q+t]=ey;
+        sx=sx+ex; sy=sy+ey;
+    }
+    for(uint i=0;i<64;i++) {
+        uint t=i*pc.m+j;
+        v[pc.p+t]=referenceDivide(v[pc.p+t],sx); v[pc.q+t]=referenceDivide(v[pc.q+t],sy);
+    }
+}

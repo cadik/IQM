@@ -1,0 +1,14 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "dispatch.glsl"
+#include "reference_sqrt.glsl"
+layout(local_size_x=64) in;
+layout(std430,set=0,binding=0) readonly buffer Input {float x[];};
+layout(std430,set=0,binding=3) writeonly buffer Output {float y[];};
+layout(push_constant) uniform Params {uint n,ci,co,h,w,count;} pc;
+void main() {
+    uint t=invocation64();
+    if(t>=pc.count) return;
+    precise float shifted=x[t]+1e-12;
+    y[t]=referenceSqrt(shifted);
+}

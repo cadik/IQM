@@ -1,0 +1,40 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "reference_divide.glsl"
+layout(local_size_x=1) in;
+// FP32 hierarchical accumulation, matching the structure of PyTorch 2.3.1
+// SumKernel.cpp multi_row_sum/row_sum/vectorized_inner_sum (BSD license).
+// Eight logical lanes are emulated; no CPU instruction-set feature is required.
+// See PYTORCH_LICENSE.txt. Sum then divide: no clamp or formula substitution.
+void main() {
+    uint width=pc.m>=8u ? 8u : 1u;
+    uint vectors=pc.m/width, rows=vectors/4u;
+    uint bits=rows<=1u ? 0u : uint(findMSB(rows-1u)+1);
+    uint power=max(4u,bits/4u), step=1u<<power, mask=step-1u;
+    precise float a[128];
+    for(uint k=0u;k<128u;k++) a[k]=0.0;
+    uint i=0u;
+    while(i+step<=rows) {
+        for(uint j=0u;j<step;j++,i++)
+            for(uint r=0u;r<4u;r++) for(uint lane=0u;lane<width;lane++)
+                a[r*8u+lane]=a[r*8u+lane]+v[pc.combined+(i*4u+r)*width+lane];
+        for(uint level=1u;level<4u;level++) {
+            for(uint k=0u;k<32u;k++) {
+                a[level*32u+k]=a[level*32u+k]+a[(level-1u)*32u+k];
+                a[(level-1u)*32u+k]=0.0;
+            }
+            if((i & (mask<<(level*power)))!=0u) break;
+        }
+    }
+    for(;i<rows;i++) for(uint r=0u;r<4u;r++) for(uint lane=0u;lane<width;lane++)
+        a[r*8u+lane]=a[r*8u+lane]+v[pc.combined+(i*4u+r)*width+lane];
+    for(uint level=1u;level<4u;level++) for(uint k=0u;k<32u;k++) a[k]=a[k]+a[level*32u+k];
+    for(uint j=rows*4u;j<vectors;j++) for(uint lane=0u;lane<width;lane++)
+        a[lane]=a[lane]+v[pc.combined+j*width+lane];
+    for(uint r=1u;r<4u;r++) for(uint lane=0u;lane<width;lane++) a[lane]=a[lane]+a[r*8u+lane];
+    precise float sum=0.0;
+    for(uint j=vectors*width;j<pc.m;j++) sum=sum+v[pc.combined+j];
+    for(uint lane=0u;lane<width;lane++) sum=sum+a[lane];
+    v[pc.mean]=referenceDivide(sum,float(pc.m));
+}

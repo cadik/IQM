@@ -38,11 +38,15 @@
 #include "../shared/wrappers/lpips.h"
 #endif
 
+#if COMPILE_DEEPJSD
+#include "../shared/wrappers/deepjsd.h"
+#endif
+
 void printHelp() {
     std::cout << "IQM - Application for computing image quality metrics.\n"
     << "Usage: IQM --method METHOD --input INPUT --ref REF [--output OUTPUT]\n\n"
     << "Arguments:\n"
-    << "    --method <METHOD> : selects method to compute, one of SSIM, FSIM, FLIP, PSNR, LPIPS\n"
+    << "    --method <METHOD> : selects method to compute, one of SSIM, FSIM, FLIP, PSNR, LPIPS, DEEPJSD (when compiled)\n"
     << "    --input <INPUT>   : path to tested image\n"
     << "    --ref <REF>       : path to reference image\n"
     << "    --output <OUTPUT> : path to output image, optional\n\n"
@@ -56,6 +60,10 @@ void printHelp() {
     << "    --flip-width <WIDTH>       : Width of display in meters\n"
     << "    --flip-res <RES>           : Resolution of display in pixels\n"
     << "    --flip-distance <DISTANCE> : Distance to display in meters\n"
+    << "DEEPJSD (8-bit RGB PNG only, lower score means less difference):\n"
+    << "    --deepjsd-model DIR --deepjsd-shaders DIR [--deepjsd-device SUBSTRING]\n"
+    << "    --deepjsd-repeat N : sequential evaluations with one model instance (default 1)\n"
+    << "    CPU PNG decoding; Vulkan preprocessing, VGG19 and metric computation.\n"
     << std::endl;
 }
 
@@ -77,6 +85,22 @@ int main(const int argc, const char **argv) {
 
     if (args->verbose) {
         std::cout << "Selected method: " << IQM::method_name(args->method) << std::endl;
+    }
+
+    if (args->method == IQM::Method::DEEPJSD) {
+#ifdef COMPILE_DEEPJSD
+        try {
+            IQM::Bin::FileMatcher matcher;
+            return IQM::Bin::deepjsd_run(
+                *args, matcher.match(*args));
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << std::endl;
+            return -1;
+        }
+#else
+        std::cerr << "DeepJSD support is not compiled\n";
+        return -1;
+#endif
     }
 
     IQM::Bin::FileMatcher matcher;
@@ -128,12 +152,14 @@ int main(const int argc, const char **argv) {
 #endif
             break;
             case IQM::Method::LPIPS:
-#ifdef COMPILE_LPIPS
+#if COMPILE_LPIPS
                 lpips_run(args.value(), vulkan, matches);
 #else
                 throw std::runtime_error("LPIPS support is not compiled");
 #endif
             break;
+            case IQM::Method::DEEPJSD:
+                throw std::logic_error("Unexpected DeepJSD dispatch");
         }
     } catch (const std::exception& e) {
         std::cerr << e.what() << std::endl;
