@@ -1,0 +1,363 @@
+#version 450
+#extension GL_ARB_gpu_shader_fp64 : require
+
+layout(local_size_x=64) in;
+
+layout(std430,set=0,binding=0) readonly buffer Input {
+    double v[];
+} inputBuf;
+
+layout(std430,set=0,binding=1) buffer Spectrum {
+    dvec2 v[];
+} spectrum;
+
+layout(std430,set=0,binding=2) writeonly buffer Output {
+    double v[];
+} outputBuf;
+
+layout(push_constant) uniform Push {
+    uint width;
+    uint height;
+    uint mode;
+    uint sigmaLow;
+    uint sigmaHigh;
+} pc;
+
+const double LN2 =
+    0.693147180559945309417232121458176568LF;
+
+const double PI =
+    3.141592653589793238462643383279502884LF;
+
+// SPDX-License-Identifier: MIT
+// Adapted from AMD win-libm FP64 exp/log.
+// Copyright (c) 2002-2019 Advanced Micro Devices, Inc.
+// Source commit: 6121d02aef0c775947d5dc655d7fc4ccfe2144ab
+const double expFull[64] = double[](
+    1.0LF,
+    1.0108892860517005LF,
+    1.0218971486541166LF,
+    1.0330248790212284LF,
+    1.0442737824274138LF,
+    1.0556451783605572LF,
+    1.0671404006768237LF,
+    1.0787607977571199LF,
+    1.0905077326652577LF,
+    1.1023825833078409LF,
+    1.1143867425958924LF,
+    1.1265216186082418LF,
+    1.1387886347566916LF,
+    1.1511892299529827LF,
+    1.1637248587775775LF,
+    1.1763969916502812LF,
+    1.189207115002721LF,
+    1.2021567314527031LF,
+    1.215247359980469LF,
+    1.22848053610687LF,
+    1.241857812073484LF,
+    1.2553807570246911LF,
+    1.2690509571917332LF,
+    1.2828700160787783LF,
+    1.2968395546510096LF,
+    1.3109612115247644LF,
+    1.3252366431597413LF,
+    1.3396675240533029LF,
+    1.3542555469368927LF,
+    1.3690024229745905LF,
+    1.383909881963832LF,
+    1.3989796725383112LF,
+    1.4142135623730951LF,
+    1.42961333839197LF,
+    1.4451808069770467LF,
+    1.460917794180647LF,
+    1.4768261459394993LF,
+    1.4929077282912648LF,
+    1.5091644275934228LF,
+    1.5255981507445384LF,
+    1.5422108254079407LF,
+    1.5590044002378369LF,
+    1.5759808451078865LF,
+    1.593142151342267LF,
+    1.6104903319492543LF,
+    1.6280274218573478LF,
+    1.6457554781539649LF,
+    1.6636765803267364LF,
+    1.681792830507429LF,
+    1.7001063537185235LF,
+    1.7186192981224779LF,
+    1.7373338352737062LF,
+    1.7562521603732995LF,
+    1.7753764925265212LF,
+    1.7947090750031072LF,
+    1.8142521755003989LF,
+    1.8340080864093424LF,
+    1.8539791250833855LF,
+    1.8741676341103LF,
+    1.8945759815869656LF,
+    1.9152065613971474LF,
+    1.9360617934922943LF,
+    1.9571441241754002LF,
+    1.9784560263879509LF
+);
+const double expHead[64] = double[](
+    1.0LF,
+    1.0108892321586609LF,
+    1.0218971371650696LF,
+    1.0330248475074768LF,
+    1.0442737340927124LF,
+    1.0556451678276062LF,
+    1.0671404004096985LF,
+    1.0787607431411743LF,
+    1.0905076861381531LF,
+    1.1023825407028198LF,
+    1.1143867373466492LF,
+    1.1265215873718262LF,
+    1.1387885808944702LF,
+    1.1511892080307007LF,
+    1.1637248396873474LF,
+    1.1763969659805298LF,
+    1.1892070770263672LF,
+    1.2021567225456238LF,
+    1.2152473330497742LF,
+    1.2284805178642273LF,
+    1.2418577671051025LF,
+    1.2553807497024536LF,
+    1.2690509557723999LF,
+    1.2828699946403503LF,
+    1.2968395352363586LF,
+    1.3109611868858337LF,
+    1.3252366185188293LF,
+    1.3396674990653992LF,
+    1.3542554974555969LF,
+    1.3690024018287659LF,
+    1.3839098811149597LF,
+    1.398979663848877LF,
+    1.4142135381698608LF,
+    1.4296132922172546LF,
+    1.4451807737350464LF,
+    1.4609177708625793LF,
+    1.4768261313438416LF,
+    1.492907702922821LF,
+    1.5091643929481506LF,
+    1.5255981087684631LF,
+    1.5422108173370361LF,
+    1.5590043663978577LF,
+    1.5759808421134949LF,
+    1.5931420922279358LF,
+    1.6104903221130371LF,
+    1.6280273795127869LF,
+    1.6457554697990417LF,
+    1.6636765599250793LF,
+    1.6817927956581116LF,
+    1.7001063227653503LF,
+    1.7186192870140076LF,
+    1.7373338341712952LF,
+    1.756252110004425LF,
+    1.7753764390945435LF,
+    1.7947090268135071LF,
+    1.8142521381378174LF,
+    1.8340080380439758LF,
+    1.8539791107177734LF,
+    1.8741676211357117LF,
+    1.8945759534835815LF,
+    1.9152065515518188LF,
+    1.9360617399215698LF,
+    1.9571440815925598LF,
+    1.9784560203552246LF
+);
+const double expTail[64] = double[](
+    0.0LF,
+    5.3893039571348532e-08LF,
+    1.1489047098156355e-08LF,
+    3.1513751615859481e-08LF,
+    4.8334701437978214e-08LF,
+    1.0532950957636466e-08LF,
+    2.6712513184139607e-10LF,
+    5.4615945477334429e-08LF,
+    4.6527104583035135e-08LF,
+    4.2605021119337658e-08LF,
+    5.2492433663869378e-09LF,
+    3.1236415727919799e-08LF,
+    5.3862221438860076e-08LF,
+    2.1922282022224007e-08LF,
+    1.9090230101704197e-08LF,
+    2.5669751491128395e-08LF,
+    3.7976353879217498e-08LF,
+    8.9070793627995211e-09LF,
+    2.6930694708194645e-08LF,
+    1.8242642710772132e-08LF,
+    4.4968381509531176e-08LF,
+    7.3222374762981402e-09LF,
+    1.419333320210669e-09LF,
+    2.1438427938929792e-08LF,
+    1.9414651023355627e-08LF,
+    2.4638930601688614e-08LF,
+    2.4640911948926412e-08LF,
+    2.4987903835438155e-08LF,
+    4.9481295804469889e-08LF,
+    2.1145824742788976e-08LF,
+    8.4887223807578448e-10LF,
+    8.689434187084528e-09LF,
+    2.4203234208957936e-08LF,
+    4.6174715372563187e-08LF,
+    3.324200023331825e-08LF,
+    2.3318067642948176e-08LF,
+    1.4595657758652532e-08LF,
+    2.5368443804278766e-08LF,
+    3.4645272105000392e-08LF,
+    4.1976075172085628e-08LF,
+    8.0709046907997905e-09LF,
+    3.3839979301018099e-08LF,
+    2.9943916134083948e-09LF,
+    5.9114331106921623e-08LF,
+    9.8362171988045198e-09LF,
+    4.2344560901613843e-08LF,
+    8.3549230964718808e-09LF,
+    2.0401657089343208e-08LF,
+    3.4849317513796622e-08LF,
+    3.0953173127704482e-08LF,
+    1.1108470347269969e-08LF,
+    1.1024110829785771e-09LF,
+    5.0368874434284035e-08LF,
+    5.3431977795519303e-08LF,
+    4.8189600106349574e-08LF,
+    3.7362581373437329e-08LF,
+    4.8365366633408956e-08LF,
+    1.4365612130892453e-08LF,
+    1.2974588231408124e-08LF,
+    2.8103384098371469e-08LF,
+    9.8453284462163612e-09LF,
+    5.3570724626379305e-08LF,
+    4.2582840454565194e-08LF,
+    6.0327263588832495e-09LF
+);
+
+double exp64(double x)
+{
+    if(isnan(x))
+        return x;
+
+    if(x > 709.78271289338397LF)
+        return packDouble2x32(
+            uvec2(0u,0x7ff00000u));
+
+    if(x < -744.03460681327306LF)
+        return 0.0LF;
+
+    if(abs(x) <= 1.490116119384765625e-8LF)
+        return 1.0LF+x;
+
+    precise double scaled =
+        x * 92.332482616893657LF;
+
+    int n = int(scaled);
+
+    precise double r1 =
+        fma(double(n), -0.010830424696223417LF, x);
+
+    precise double r2 =
+        double(n) * -2.5728046223276688e-14LF;
+
+    precise double r = r1+r2;
+
+    int j = n & 63;
+    int m = (n-j)/64;
+
+    precise double p = 0.0013888888888888889LF;
+
+    p = fma(p,r,0.0083333333333333332LF);
+    p = fma(p,r,0.041666666666666664LF);
+    p = fma(p,r,0.16666666666666666LF);
+    p = fma(p,r,0.5LF);
+
+    precise double rSquared = r*r;
+    precise double q = fma(rSquared,p,r);
+
+    precise double product = q*expFull[j];
+    precise double low = product+expTail[j];
+    precise double value = low+expHead[j];
+
+    return ldexp(value,m);
+}
+
+void main()
+{
+    uint groupIndex =
+        gl_WorkGroupID.y*gl_NumWorkGroups.x+
+        gl_WorkGroupID.x;
+
+    uint i=groupIndex*64u+gl_LocalInvocationID.x;
+
+    uint pw=pc.width*2u;
+    uint ph=pc.height*2u;
+
+    // Mode 0: real FP64 input -> padded complex FP64.
+    // Column-major FFT layout.
+
+    if(pc.mode==0u){
+
+        if(i>=pw*ph)
+            return;
+
+        uint x=i/ph;
+        uint y=i%ph;
+
+        double value=0.0LF;
+
+        if(x<pc.width && y<pc.height)
+            value=inputBuf.v[y*pc.width+x];
+
+        spectrum.v[i]=dvec2(value,0.0LF);
+        return;
+    }
+
+    // Mode 1: Gaussian frequency response.
+
+    if(pc.mode==1u){
+
+        if(i>=pw*ph)
+            return;
+
+        uint x=i/ph;
+        uint y=i%ph;
+
+        double sigma=packDouble2x32(
+            uvec2(pc.sigmaLow,pc.sigmaHigh));
+
+        precise double kx=double(x)/double(pw);
+        precise double ky=double(y)/double(ph);
+
+        kx=(0.5LF+kx)-floor(0.5LF+kx)-0.5LF;
+        ky=(0.5LF+ky)-floor(0.5LF+ky)-0.5LF;
+
+        kx=kx*(2.0LF*PI);
+        ky=ky*(2.0LF*PI);
+
+        precise double xx=kx*kx;
+        precise double yy=ky*ky;
+        precise double radius=xx+yy;
+        precise double sigma2=sigma*sigma;
+
+        precise double exponent=
+            (-0.5LF*radius)*sigma2;
+
+        precise double weight=exp64(exponent);
+
+        spectrum.v[i]=spectrum.v[i]*weight;
+        return;
+    }
+
+    // Mode 2: normalized inverse FFT -> cropped real map.
+    // VkFFT normalize=1 handles inverse normalization.
+
+    if(pc.mode==2u){
+
+        if(i>=pc.width*pc.height)
+            return;
+
+        uint x=i%pc.width;
+        uint y=i/pc.width;
+
+        outputBuf.v[i]=spectrum.v[x*ph+y].x;
+    }
+}

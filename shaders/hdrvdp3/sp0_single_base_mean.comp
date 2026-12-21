@@ -1,0 +1,22 @@
+#version 450
+#extension GL_ARB_gpu_shader_fp64 : require
+layout(local_size_x=1) in;
+layout(set=0,binding=0,std430) buffer Base{float value[];}base;
+layout(set=0,binding=1,std430) writeonly buffer Mean{float value[];}meanOut;
+layout(push_constant) uniform Push{uint width; uint height;}p;
+void main(){
+    if(gl_GlobalInvocationID.x!=0u) return;
+    double sum=0.0lf;
+    uint w=p.width; uint h=p.height;
+    uint n=w*h;
+    for(uint x=0u;x<w;++x){
+        for(uint y=0u;y<h;++y){
+            sum += double(base.value[y*w + x]);
+        }
+    }
+    float meanF = float(sum / double(n));
+    meanOut.value[0] = meanF;
+    for(uint i=0u;i<n;++i){
+        base.value[i] = base.value[i] - meanF;
+    }
+}

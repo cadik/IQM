@@ -19,6 +19,9 @@ namespace IQM {
         virtual const std::shared_ptr<const vk::raii::Queue> queueTransfer() const = 0;
 
         virtual void waitForFence(const vk::raii::Fence &fence) const = 0;
+
+        virtual uint32_t validationErrorCount() const { return 0; }
+        virtual uint32_t validationWarningCount() const { return 0; }
     };
 }
 

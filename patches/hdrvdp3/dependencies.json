@@ -1,0 +1,19 @@
+{
+    "vkfft_repository":  "https://github.com/DTolm/VkFFT.git",
+    "vkfft_commit":  "539be29f30ef40384f3ccd24d7884166f82cbef8",
+    "glslang_repository":  "https://github.com/KhronosGroup/glslang.git",
+    "glslang_commit":  "e1b562a8bed273a02f30b59b66a5d499793cede5",
+    "vulkan_target":  "1.2",
+    "spirv_target":  "1.5",
+    "patch_file":  "vkfft-vulkan12.patch",
+    "patch_sha256":  "3C1EE8627C9922B97F546D9A3CFF0A1862E2A8CBF6F1E3F75C5C01914B60D9C4",
+    "validated_glslang_version":  "16.6.0",
+    "validated_glslang_git_commit":  "e1b562a8bed273a02f30b59b66a5d499793cede5",
+    "validated_glslang_inventory":  "glslang-16.6.0-source-hashes.csv",
+    "validated_glslang_inventory_sha256":  "DFAFBAFB8D8DD56F82D7A86FE410714B25BA9E41DA1AE18BD6F20BF1BDCFDA7D",
+    "glslang_commit_role":  "Validated build source commit",
+    "validated_executable_sha256":  "BB3A49889294C376F660B019254F390DEDD5F670DF0429B8526E8E86C83E8424",
+    "clean_build_executable_sha256":  "2E56FC27A6D677D336E4BF8E23FA2887A6A4950E9992EF02CDD358C34A53A547",
+    "validated_vulkan_sdk":  "1.4.363.0",
+    "runtime_exact_files":  83
+}

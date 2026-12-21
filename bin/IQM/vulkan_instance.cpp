@@ -4,8 +4,12 @@
  */
 
 #include "vulkan_instance.h"
+#include <optional>
+#include <string>
+#include <iostream>
 
-IQM::Bin::VulkanInstance::VulkanInstance() {
+IQM::Bin::VulkanInstance::VulkanInstance(bool enableValidation,
+    const std::string& preferredDevice, bool requireFloat64) {
     this->context = vk::raii::Context{};
 
     vk::ApplicationInfo appInfo{
@@ -16,13 +20,49 @@ IQM::Bin::VulkanInstance::VulkanInstance() {
         .apiVersion = VK_API_VERSION_1_2,
     };
 
-    auto layers = getLayers();
+    auto layers = enableValidation
+        ? getLayers()
+        : std::vector<const char*>{};
 
-    std::vector extensions = {
+    std::vector<const char*> extensions = {
         VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
     };
 
-    const vk::InstanceCreateInfo instanceCreateInfo{
+    bool enableSyncValidation = false;
+    if (enableValidation) {
+        const char* env = std::getenv("IQM_VULKAN_SYNC_VALIDATION");
+        enableSyncValidation = env && std::string(env) == "1";
+        if (enableSyncValidation) {
+            uint32_t ec = 0;
+            vkEnumerateInstanceExtensionProperties(LAYER_VALIDATION.c_str(), &ec, nullptr);
+            std::vector<VkExtensionProperties> exts(ec);
+            vkEnumerateInstanceExtensionProperties(LAYER_VALIDATION.c_str(), &ec, exts.data());
+            bool hasValFeatures = false;
+            for (const auto& e : exts) if (std::string(e.extensionName) == VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME) hasValFeatures = true;
+            if (!hasValFeatures) {
+                uint32_t gec = 0;
+                vkEnumerateInstanceExtensionProperties(nullptr, &gec, nullptr);
+                std::vector<VkExtensionProperties> gexts(gec);
+                vkEnumerateInstanceExtensionProperties(nullptr, &gec, gexts.data());
+                for (const auto& e : gexts) if (std::string(e.extensionName) == VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME) hasValFeatures = true;
+            }
+            if (hasValFeatures) {
+                extensions.push_back(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
+            } else {
+                std::cerr << "WARNING: IQM_VULKAN_SYNC_VALIDATION=1 requested but VK_EXT_validation_features not available; sync validation not enabled." << std::endl;
+                enableSyncValidation = false;
+            }
+        }
+    }
+
+    vk::ValidationFeatureEnableEXT syncEnable = vk::ValidationFeatureEnableEXT::eSynchronizationValidation;
+    vk::ValidationFeaturesEXT validationFeatures{
+        .enabledValidationFeatureCount = 1,
+        .pEnabledValidationFeatures = &syncEnable,
+    };
+
+    vk::InstanceCreateInfo instanceCreateInfo{
+        .pNext = enableSyncValidation ? &validationFeatures : nullptr,
         .pApplicationInfo = &appInfo,
         .enabledLayerCount = static_cast<uint32_t>(layers.size()),
         .ppEnabledLayerNames = layers.data(),
@@ -32,7 +72,18 @@ IQM::Bin::VulkanInstance::VulkanInstance() {
 
     this->instance = vk::raii::Instance{this->context, instanceCreateInfo};
 
-    this->initQueues();
+    std::cout << "Vulkan validation requested: "
+              << (enableValidation ? "ON" : "OFF")
+              << std::endl;
+    std::cout << "Vulkan explicitly enabled validation layers: "
+              << layers.size() << std::endl;
+
+    this->syncValidationEnabled = enableSyncValidation;
+    this->initDebugMessenger(enableValidation);
+    if (this->syncValidationEnabled) {
+        std::cout << "Vulkan synchronization validation enabled (VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT)." << std::endl;
+    }
+    this->initQueues(preferredDevice, requireFloat64);
 }
 
 void IQM::Bin::VulkanInstance::waitForFence(const vk::raii::Fence &fence) const {
@@ -42,7 +93,7 @@ void IQM::Bin::VulkanInstance::waitForFence(const vk::raii::Fence &fence) const 
     }
 }
 
-void IQM::Bin::VulkanInstance::initQueues() {
+void IQM::Bin::VulkanInstance::initQueues(const std::string& preferredDevice, bool requireFloat64) {
     std::optional<vk::raii::PhysicalDevice> physicalDevice;
     // try to access faster dedicated transfer queue
     int computeQueueIndex = -1;
@@ -52,7 +103,13 @@ void IQM::Bin::VulkanInstance::initQueues() {
     for (const auto& device : devices) {
         auto properties = device.getProperties();
 
-        physicalDevice = device;
+        const std::string name(properties.deviceName.data());
+        if (!preferredDevice.empty() && name.find(preferredDevice) == std::string::npos)
+            continue;
+        if (requireFloat64 && !device.getFeatures().shaderFloat64)
+            continue;
+        computeQueueIndex = -1;
+        transferQueueIndex = -1;
 
         auto queueFamilyProperties = device.getQueueFamilyProperties();
 
@@ -69,10 +126,16 @@ void IQM::Bin::VulkanInstance::initQueues() {
             i++;
         }
 
-        this->selectedDevice = std::string(properties.deviceName);
+        if (computeQueueIndex < 0) continue;
+        physicalDevice = device;
+        this->selectedDevice = name;
         break;
     }
 
+    if (!physicalDevice)
+        throw std::runtime_error(requireFloat64
+            ? "No matching Vulkan compute device supports shaderFloat64"
+            : "No matching Vulkan compute device found");
     this->_physicalDevice = physicalDevice.value();
     this->queueFamilyIndex = computeQueueIndex;
     this->transferQueueFamilyIndex = transferQueueIndex;
@@ -109,14 +172,17 @@ void IQM::Bin::VulkanInstance::initQueues() {
 
     std::vector<char*> deviceExtensions = {};
 
+    const vk::PhysicalDeviceFeatures features{.shaderFloat64 = requireFloat64 ? VK_TRUE : VK_FALSE};
     const vk::DeviceCreateInfo deviceCreateInfo{
         .queueCreateInfoCount = static_cast<uint32_t>(queues.size()),
         .pQueueCreateInfos = queues.data(),
         .enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size()),
         .ppEnabledExtensionNames = deviceExtensions.data(),
+        .pEnabledFeatures = requireFloat64 ? &features : nullptr,
     };
 
     this->_device = vk::raii::Device{this->_physicalDevice, deviceCreateInfo};
+    this->float64Enabled = requireFloat64;
     this->_queue = std::make_shared<vk::raii::Queue>(this->_device.getQueue(this->queueFamilyIndex, 0));
 
     if (dedicatedTransferQueue) {
@@ -173,4 +239,62 @@ std::vector<const char *> IQM::Bin::VulkanInstance::getLayers() {
     }
 
     return {};
+}
+
+void IQM::Bin::VulkanInstance::initDebugMessenger(bool enableValidation) {
+    if (!enableValidation) {
+        return;
+    }
+
+    // Verify validation layer is actually enabled
+    bool layerEnabled = false;
+    for (const char* layerName : getLayers()) {
+        if (strcmp(layerName, LAYER_VALIDATION.c_str()) == 0) {
+            layerEnabled = true;
+            break;
+        }
+    }
+
+    if (!layerEnabled) {
+        std::cerr << "WARNING: Validation layer requested but VK_LAYER_KHRONOS_validation not available!" << std::endl;
+        return;
+    }
+
+    // Create debug messenger callback
+    auto debugCallback = [](vk::DebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
+                            vk::DebugUtilsMessageTypeFlagsEXT messageType,
+                            const vk::DebugUtilsMessengerCallbackDataEXT* pCallbackData,
+                            void* pUserData) -> vk::Bool32 {
+        auto* inst = static_cast<VulkanInstance*>(pUserData);
+        std::string severityStr;
+        if (messageSeverity & vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose) severityStr = "VERBOSE";
+        else if (messageSeverity & vk::DebugUtilsMessageSeverityFlagBitsEXT::eInfo) severityStr = "INFO";
+        else if (messageSeverity & vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning) {
+            severityStr = "WARNING";
+            if (inst) ++inst->validationWarnings;
+        } else if (messageSeverity & vk::DebugUtilsMessageSeverityFlagBitsEXT::eError) {
+            severityStr = "ERROR";
+            if (inst) ++inst->validationErrors;
+        } else severityStr = "UNKNOWN";
+
+        std::string typeStr;
+        if (messageType & vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral) typeStr = "GENERAL";
+        else if (messageType & vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation) typeStr = "VALIDATION";
+        else if (messageType & vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance) typeStr = "PERFORMANCE";
+        else if (messageType & vk::DebugUtilsMessageTypeFlagBitsEXT::eDeviceAddressBinding) typeStr = "DEVICE_ADDRESS_BINDING";
+        else typeStr = "UNKNOWN";
+
+        std::cerr << "[" << severityStr << "][" << typeStr << "] " << pCallbackData->pMessage << std::endl;
+        return VK_FALSE;
+    };
+
+    vk::DebugUtilsMessengerCreateInfoEXT createInfo{
+        .messageSeverity = vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose | vk::DebugUtilsMessageSeverityFlagBitsEXT::eInfo | vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning | vk::DebugUtilsMessageSeverityFlagBitsEXT::eError,
+        .messageType = vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral | vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation | vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance | vk::DebugUtilsMessageTypeFlagBitsEXT::eDeviceAddressBinding,
+        .pfnUserCallback = debugCallback,
+        .pUserData = this,
+    };
+
+    this->debugMessenger = this->instance.createDebugUtilsMessengerEXT(createInfo);
+    std::cout << "Vulkan validation layers enabled with debug messenger." << std::endl;
 }

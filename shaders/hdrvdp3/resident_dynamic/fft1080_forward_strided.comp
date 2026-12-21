@@ -1,0 +1,1323 @@
+
+#version 450
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Derived from FFTW 3.3.10 scalar codelets.
+// Copyright Matteo Frigo and MIT.
+
+layout(local_size_x=32) in;
+
+layout(std430,binding=0) readonly buffer Input {
+    vec2 v[];
+} src;
+
+layout(std430,binding=1) writeonly buffer Output {
+    vec2 v[];
+} dst;
+
+layout(std430,binding=2) readonly buffer Twiddles {
+    vec2 v[];
+} tw;
+
+layout(push_constant) uniform Push {
+    uint batches;
+    uint fused;
+    uint inputStride;
+    uint inputDistance;
+    uint outputStride;
+    uint outputDistance;
+} p;
+
+const uint N=1080u;
+
+vec2 mulComplex(vec2 a,vec2 b){
+    precise float r=a.x*b.x-a.y*b.y;
+    precise float i=a.x*b.y+a.y*b.x;
+    return vec2(r,i);
+}
+
+
+float FMA(float a,float b,float c){
+    precise float r=a*b+c;
+    return r;
+}
+float FMS(float a,float b,float c){
+    precise float r=a*b-c;
+    return r;
+}
+float FNMA(float a,float b,float c){
+    precise float r=-a*b-c;
+    return r;
+}
+float FNMS(float a,float b,float c){
+    precise float r=c-a*b;
+    return r;
+}
+
+// FFTW 3.3.10: n1_4
+// SPDX-License-Identifier: GPL-2.0-or-later
+void radix4(
+    in float ri[4],
+    in float ii[4],
+    out float ro[4],
+    out float io[4]
+){
+
+
+	       precise float T3, Tb, T9, Tf, T6, Ta, Te, Tg;
+	       {
+		    precise float T1, T2, T7, T8;
+		    T1 = ri[0];
+		    T2 = ri[2];
+		    T3 = T1 + T2;
+		    Tb = T1 - T2;
+		    T7 = ii[0];
+		    T8 = ii[2];
+		    T9 = T7 - T8;
+		    Tf = T7 + T8;
+	       }
+	       {
+		    precise float T4, T5, Tc, Td;
+		    T4 = ri[1];
+		    T5 = ri[3];
+		    T6 = T4 + T5;
+		    Ta = T4 - T5;
+		    Tc = ii[1];
+		    Td = ii[3];
+		    Te = Tc - Td;
+		    Tg = Tc + Td;
+	       }
+	       ro[2] = T3 - T6;
+	       io[2] = Tf - Tg;
+	       ro[0] = T3 + T6;
+	       io[0] = Tf + Tg;
+	       io[1] = T9 - Ta;
+	       ro[1] = Tb + Te;
+	       io[3] = Ta + T9;
+	       ro[3] = Tb - Te;
+
+}
+
+
+// FFTW 3.3.10: n1_6
+// SPDX-License-Identifier: GPL-2.0-or-later
+void radix6(
+    in float ri[6],
+    in float ii[6],
+    out float ro[6],
+    out float io[6]
+){
+const float KP866025403=+0.866025403784438646763723170752936183471402627;
+const float KP500000000=+0.500000000000000000000000000000000000000000000;
+
+	       precise float T3, Tb, Tq, Tx, T6, Tc, T9, Td, Ta, Te, Ti, Tu, Tl, Tv, Tr;
+	       precise float Ty;
+	       {
+		    precise float T1, T2, To, Tp;
+		    T1 = ri[0];
+		    T2 = ri[3];
+		    T3 = T1 - T2;
+		    Tb = T1 + T2;
+		    To = ii[0];
+		    Tp = ii[3];
+		    Tq = To - Tp;
+		    Tx = To + Tp;
+	       }
+	       {
+		    precise float T4, T5, T7, T8;
+		    T4 = ri[2];
+		    T5 = ri[5];
+		    T6 = T4 - T5;
+		    Tc = T4 + T5;
+		    T7 = ri[4];
+		    T8 = ri[1];
+		    T9 = T7 - T8;
+		    Td = T7 + T8;
+	       }
+	       Ta = T6 + T9;
+	       Te = Tc + Td;
+	       {
+		    precise float Tg, Th, Tj, Tk;
+		    Tg = ii[2];
+		    Th = ii[5];
+		    Ti = Tg - Th;
+		    Tu = Tg + Th;
+		    Tj = ii[4];
+		    Tk = ii[1];
+		    Tl = Tj - Tk;
+		    Tv = Tj + Tk;
+	       }
+	       Tr = Ti + Tl;
+	       Ty = Tu + Tv;
+	       ro[3] = T3 + Ta;
+	       io[3] = Tq + Tr;
+	       ro[0] = Tb + Te;
+	       io[0] = Tx + Ty;
+	       {
+		    precise float Tf, Tm, Tn, Ts;
+		    Tf = FNMS(KP500000000, Ta, T3);
+		    Tm = KP866025403 * (Ti - Tl);
+		    ro[5] = Tf - Tm;
+		    ro[1] = Tf + Tm;
+		    Tn = KP866025403 * (T9 - T6);
+		    Ts = FNMS(KP500000000, Tr, Tq);
+		    io[1] = Tn + Ts;
+		    io[5] = Ts - Tn;
+	       }
+	       {
+		    precise float Tt, Tw, Tz, TA;
+		    Tt = FNMS(KP500000000, Te, Tb);
+		    Tw = KP866025403 * (Tu - Tv);
+		    ro[2] = Tt - Tw;
+		    ro[4] = Tt + Tw;
+		    Tz = FNMS(KP500000000, Ty, Tx);
+		    TA = KP866025403 * (Td - Tc);
+		    io[2] = Tz - TA;
+		    io[4] = TA + Tz;
+	       }
+
+}
+
+
+// FFTW 3.3.10: n1_8
+// SPDX-License-Identifier: GPL-2.0-or-later
+void radix8(
+    in float ri[8],
+    in float ii[8],
+    out float ro[8],
+    out float io[8]
+){
+const float KP707106781=+0.707106781186547524400844362104849039284835938;
+
+	       precise float T3, Tn, Ti, TC, T6, TB, Tl, To, Td, TN, Tz, TH, Ta, TM, Tu;
+	       precise float TG;
+	       {
+		    precise float T1, T2, Tj, Tk;
+		    T1 = ri[0];
+		    T2 = ri[4];
+		    T3 = T1 + T2;
+		    Tn = T1 - T2;
+		    {
+			 precise float Tg, Th, T4, T5;
+			 Tg = ii[0];
+			 Th = ii[4];
+			 Ti = Tg + Th;
+			 TC = Tg - Th;
+			 T4 = ri[2];
+			 T5 = ri[6];
+			 T6 = T4 + T5;
+			 TB = T4 - T5;
+		    }
+		    Tj = ii[2];
+		    Tk = ii[6];
+		    Tl = Tj + Tk;
+		    To = Tj - Tk;
+		    {
+			 precise float Tb, Tc, Tv, Tw, Tx, Ty;
+			 Tb = ri[7];
+			 Tc = ri[3];
+			 Tv = Tb - Tc;
+			 Tw = ii[7];
+			 Tx = ii[3];
+			 Ty = Tw - Tx;
+			 Td = Tb + Tc;
+			 TN = Tw + Tx;
+			 Tz = Tv - Ty;
+			 TH = Tv + Ty;
+		    }
+		    {
+			 precise float T8, T9, Tq, Tr, Ts, Tt;
+			 T8 = ri[1];
+			 T9 = ri[5];
+			 Tq = T8 - T9;
+			 Tr = ii[1];
+			 Ts = ii[5];
+			 Tt = Tr - Ts;
+			 Ta = T8 + T9;
+			 TM = Tr + Ts;
+			 Tu = Tq + Tt;
+			 TG = Tt - Tq;
+		    }
+	       }
+	       {
+		    precise float T7, Te, TP, TQ;
+		    T7 = T3 + T6;
+		    Te = Ta + Td;
+		    ro[4] = T7 - Te;
+		    ro[0] = T7 + Te;
+		    TP = Ti + Tl;
+		    TQ = TM + TN;
+		    io[4] = TP - TQ;
+		    io[0] = TP + TQ;
+	       }
+	       {
+		    precise float Tf, Tm, TL, TO;
+		    Tf = Td - Ta;
+		    Tm = Ti - Tl;
+		    io[2] = Tf + Tm;
+		    io[6] = Tm - Tf;
+		    TL = T3 - T6;
+		    TO = TM - TN;
+		    ro[6] = TL - TO;
+		    ro[2] = TL + TO;
+	       }
+	       {
+		    precise float Tp, TA, TJ, TK;
+		    Tp = Tn + To;
+		    TA = KP707106781 * (Tu + Tz);
+		    ro[5] = Tp - TA;
+		    ro[1] = Tp + TA;
+		    TJ = TC - TB;
+		    TK = KP707106781 * (TG + TH);
+		    io[5] = TJ - TK;
+		    io[1] = TJ + TK;
+	       }
+	       {
+		    precise float TD, TE, TF, TI;
+		    TD = TB + TC;
+		    TE = KP707106781 * (Tz - Tu);
+		    io[7] = TD - TE;
+		    io[3] = TD + TE;
+		    TF = Tn - To;
+		    TI = KP707106781 * (TG - TH);
+		    ro[7] = TF - TI;
+		    ro[3] = TF + TI;
+	       }
+
+}
+
+
+// FFTW 3.3.10: n1_9
+// SPDX-License-Identifier: GPL-2.0-or-later
+void radix9(
+    in float ri[9],
+    in float ii[9],
+    out float ro[9],
+    out float io[9]
+){
+const float KP939692620=+0.939692620785908384054109277324731469936208134;
+const float KP342020143=+0.342020143325668733044099614682259580763083368;
+const float KP984807753=+0.984807753012208059366743024589523013670643252;
+const float KP173648177=+0.173648177666930348851716626769314796000375677;
+const float KP642787609=+0.642787609686539326322643409907263432907559884;
+const float KP766044443=+0.766044443118978035202392650555416673935832457;
+const float KP500000000=+0.500000000000000000000000000000000000000000000;
+const float KP866025403=+0.866025403784438646763723170752936183471402627;
+
+	       precise float T5, TO, Th, Tk, T1g, TR, Ta, T1c, Tq, TW, Tv, TX, Tf, T1d, TB;
+	       precise float T10, TG, TZ;
+	       {
+		    precise float T1, T2, T3, T4;
+		    T1 = ri[0];
+		    T2 = ri[3];
+		    T3 = ri[6];
+		    T4 = T2 + T3;
+		    T5 = T1 + T4;
+		    TO = KP866025403 * (T3 - T2);
+		    Th = FNMS(KP500000000, T4, T1);
+	       }
+	       {
+		    precise float TP, Ti, Tj, TQ;
+		    TP = ii[0];
+		    Ti = ii[3];
+		    Tj = ii[6];
+		    TQ = Ti + Tj;
+		    Tk = KP866025403 * (Ti - Tj);
+		    T1g = TP + TQ;
+		    TR = FNMS(KP500000000, TQ, TP);
+	       }
+	       {
+		    precise float T6, Ts, T9, Tr, Tp, Tt, Tm, Tu;
+		    T6 = ri[1];
+		    Ts = ii[1];
+		    {
+			 precise float T7, T8, Tn, To;
+			 T7 = ri[4];
+			 T8 = ri[7];
+			 T9 = T7 + T8;
+			 Tr = KP866025403 * (T8 - T7);
+			 Tn = ii[4];
+			 To = ii[7];
+			 Tp = KP866025403 * (Tn - To);
+			 Tt = Tn + To;
+		    }
+		    Ta = T6 + T9;
+		    T1c = Ts + Tt;
+		    Tm = FNMS(KP500000000, T9, T6);
+		    Tq = Tm + Tp;
+		    TW = Tm - Tp;
+		    Tu = FNMS(KP500000000, Tt, Ts);
+		    Tv = Tr + Tu;
+		    TX = Tu - Tr;
+	       }
+	       {
+		    precise float Tb, TD, Te, TC, TA, TE, Tx, TF;
+		    Tb = ri[2];
+		    TD = ii[2];
+		    {
+			 precise float Tc, Td, Ty, Tz;
+			 Tc = ri[5];
+			 Td = ri[8];
+			 Te = Tc + Td;
+			 TC = KP866025403 * (Td - Tc);
+			 Ty = ii[5];
+			 Tz = ii[8];
+			 TA = KP866025403 * (Ty - Tz);
+			 TE = Ty + Tz;
+		    }
+		    Tf = Tb + Te;
+		    T1d = TD + TE;
+		    Tx = FNMS(KP500000000, Te, Tb);
+		    TB = Tx + TA;
+		    T10 = Tx - TA;
+		    TF = FNMS(KP500000000, TE, TD);
+		    TG = TC + TF;
+		    TZ = TF - TC;
+	       }
+	       {
+		    precise float T1e, Tg, T1b, T1f, T1h, T1i;
+		    T1e = KP866025403 * (T1c - T1d);
+		    Tg = Ta + Tf;
+		    T1b = FNMS(KP500000000, Tg, T5);
+		    ro[0] = T5 + Tg;
+		    ro[3] = T1b + T1e;
+		    ro[6] = T1b - T1e;
+		    T1f = KP866025403 * (Tf - Ta);
+		    T1h = T1c + T1d;
+		    T1i = FNMS(KP500000000, T1h, T1g);
+		    io[3] = T1f + T1i;
+		    io[0] = T1g + T1h;
+		    io[6] = T1i - T1f;
+	       }
+	       {
+		    precise float Tl, TS, TI, TN, TM, TT, TJ, TU;
+		    Tl = Th + Tk;
+		    TS = TO + TR;
+		    {
+			 precise float Tw, TH, TK, TL;
+			 Tw = FMA(KP766044443, Tq, KP642787609 * Tv);
+			 TH = FMA(KP173648177, TB, KP984807753 * TG);
+			 TI = Tw + TH;
+			 TN = KP866025403 * (TH - Tw);
+			 TK = FNMS(KP642787609, Tq, KP766044443 * Tv);
+			 TL = FNMS(KP984807753, TB, KP173648177 * TG);
+			 TM = KP866025403 * (TK - TL);
+			 TT = TK + TL;
+		    }
+		    ro[1] = Tl + TI;
+		    io[1] = TS + TT;
+		    TJ = FNMS(KP500000000, TI, Tl);
+		    ro[7] = TJ - TM;
+		    ro[4] = TJ + TM;
+		    TU = FNMS(KP500000000, TT, TS);
+		    io[4] = TN + TU;
+		    io[7] = TU - TN;
+	       }
+	       {
+		    precise float TV, T14, T12, T13, T17, T1a, T18, T19;
+		    TV = Th - Tk;
+		    T14 = TR - TO;
+		    {
+			 precise float TY, T11, T15, T16;
+			 TY = FMA(KP173648177, TW, KP984807753 * TX);
+			 T11 = FNMS(KP939692620, T10, KP342020143 * TZ);
+			 T12 = TY + T11;
+			 T13 = KP866025403 * (T11 - TY);
+			 T15 = FNMS(KP984807753, TW, KP173648177 * TX);
+			 T16 = FMA(KP342020143, T10, KP939692620 * TZ);
+			 T17 = T15 - T16;
+			 T1a = KP866025403 * (T15 + T16);
+		    }
+		    ro[2] = TV + T12;
+		    io[2] = T14 + T17;
+		    T18 = FNMS(KP500000000, T17, T14);
+		    io[5] = T13 + T18;
+		    io[8] = T18 - T13;
+		    T19 = FNMS(KP500000000, T12, TV);
+		    ro[8] = T19 - T1a;
+		    ro[5] = T19 + T1a;
+	       }
+
+}
+
+
+// FFTW 3.3.10: n1_12
+// SPDX-License-Identifier: GPL-2.0-or-later
+void radix12(
+    in float ri[12],
+    in float ii[12],
+    out float ro[12],
+    out float io[12]
+){
+const float KP866025403=+0.866025403784438646763723170752936183471402627;
+const float KP500000000=+0.500000000000000000000000000000000000000000000;
+
+	       precise float T5, TR, TA, Ts, TS, Tz, Ta, TU, TD, Tx, TV, TC, Tg, T1a, TG;
+	       precise float TJ, T1u, T1d, Tl, T1f, TL, TO, T1v, T1i;
+	       {
+		    precise float T1, T2, T3, T4;
+		    T1 = ri[0];
+		    T2 = ri[4];
+		    T3 = ri[8];
+		    T4 = T2 + T3;
+		    T5 = T1 + T4;
+		    TR = FNMS(KP500000000, T4, T1);
+		    TA = KP866025403 * (T3 - T2);
+	       }
+	       {
+		    precise float To, Tp, Tq, Tr;
+		    To = ii[0];
+		    Tp = ii[4];
+		    Tq = ii[8];
+		    Tr = Tp + Tq;
+		    Ts = To + Tr;
+		    TS = KP866025403 * (Tp - Tq);
+		    Tz = FNMS(KP500000000, Tr, To);
+	       }
+	       {
+		    precise float T6, T7, T8, T9;
+		    T6 = ri[6];
+		    T7 = ri[10];
+		    T8 = ri[2];
+		    T9 = T7 + T8;
+		    Ta = T6 + T9;
+		    TU = FNMS(KP500000000, T9, T6);
+		    TD = KP866025403 * (T8 - T7);
+	       }
+	       {
+		    precise float Tt, Tu, Tv, Tw;
+		    Tt = ii[6];
+		    Tu = ii[10];
+		    Tv = ii[2];
+		    Tw = Tu + Tv;
+		    Tx = Tt + Tw;
+		    TV = KP866025403 * (Tu - Tv);
+		    TC = FNMS(KP500000000, Tw, Tt);
+	       }
+	       {
+		    precise float Tc, Td, Te, Tf;
+		    Tc = ri[3];
+		    Td = ri[7];
+		    Te = ri[11];
+		    Tf = Td + Te;
+		    Tg = Tc + Tf;
+		    T1a = KP866025403 * (Te - Td);
+		    TG = FNMS(KP500000000, Tf, Tc);
+	       }
+	       {
+		    precise float T1b, TH, TI, T1c;
+		    T1b = ii[3];
+		    TH = ii[7];
+		    TI = ii[11];
+		    T1c = TH + TI;
+		    TJ = KP866025403 * (TH - TI);
+		    T1u = T1b + T1c;
+		    T1d = FNMS(KP500000000, T1c, T1b);
+	       }
+	       {
+		    precise float Th, Ti, Tj, Tk;
+		    Th = ri[9];
+		    Ti = ri[1];
+		    Tj = ri[5];
+		    Tk = Ti + Tj;
+		    Tl = Th + Tk;
+		    T1f = KP866025403 * (Tj - Ti);
+		    TL = FNMS(KP500000000, Tk, Th);
+	       }
+	       {
+		    precise float T1g, TM, TN, T1h;
+		    T1g = ii[9];
+		    TM = ii[1];
+		    TN = ii[5];
+		    T1h = TM + TN;
+		    TO = KP866025403 * (TM - TN);
+		    T1v = T1g + T1h;
+		    T1i = FNMS(KP500000000, T1h, T1g);
+	       }
+	       {
+		    precise float Tb, Tm, T1t, T1w;
+		    Tb = T5 + Ta;
+		    Tm = Tg + Tl;
+		    ro[6] = Tb - Tm;
+		    ro[0] = Tb + Tm;
+		    {
+			 precise float T1x, T1y, Tn, Ty;
+			 T1x = Ts + Tx;
+			 T1y = T1u + T1v;
+			 io[6] = T1x - T1y;
+			 io[0] = T1x + T1y;
+			 Tn = Tg - Tl;
+			 Ty = Ts - Tx;
+			 io[3] = Tn + Ty;
+			 io[9] = Ty - Tn;
+		    }
+		    T1t = T5 - Ta;
+		    T1w = T1u - T1v;
+		    ro[3] = T1t - T1w;
+		    ro[9] = T1t + T1w;
+		    {
+			 precise float T11, T1l, T1k, T1m, T14, T18, T17, T19;
+			 {
+			      precise float TZ, T10, T1e, T1j;
+			      TZ = TA + Tz;
+			      T10 = TD + TC;
+			      T11 = TZ - T10;
+			      T1l = TZ + T10;
+			      T1e = T1a + T1d;
+			      T1j = T1f + T1i;
+			      T1k = T1e - T1j;
+			      T1m = T1e + T1j;
+			 }
+			 {
+			      precise float T12, T13, T15, T16;
+			      T12 = TG + TJ;
+			      T13 = TL + TO;
+			      T14 = T12 - T13;
+			      T18 = T12 + T13;
+			      T15 = TR + TS;
+			      T16 = TU + TV;
+			      T17 = T15 + T16;
+			      T19 = T15 - T16;
+			 }
+			 io[1] = T11 - T14;
+			 ro[1] = T19 + T1k;
+			 io[7] = T11 + T14;
+			 ro[7] = T19 - T1k;
+			 ro[10] = T17 - T18;
+			 io[10] = T1l - T1m;
+			 ro[4] = T17 + T18;
+			 io[4] = T1l + T1m;
+		    }
+		    {
+			 precise float TF, T1r, T1q, T1s, TQ, TY, TX, T1n;
+			 {
+			      precise float TB, TE, T1o, T1p;
+			      TB = Tz - TA;
+			      TE = TC - TD;
+			      TF = TB - TE;
+			      T1r = TB + TE;
+			      T1o = T1d - T1a;
+			      T1p = T1i - T1f;
+			      T1q = T1o - T1p;
+			      T1s = T1o + T1p;
+			 }
+			 {
+			      precise float TK, TP, TT, TW;
+			      TK = TG - TJ;
+			      TP = TL - TO;
+			      TQ = TK - TP;
+			      TY = TK + TP;
+			      TT = TR - TS;
+			      TW = TU - TV;
+			      TX = TT + TW;
+			      T1n = TT - TW;
+			 }
+			 io[5] = TF - TQ;
+			 ro[5] = T1n + T1q;
+			 io[11] = TF + TQ;
+			 ro[11] = T1n - T1q;
+			 ro[2] = TX - TY;
+			 io[2] = T1r - T1s;
+			 ro[8] = TX + TY;
+			 io[8] = T1r + T1s;
+		    }
+	       }
+
+}
+
+
+// FFTW 3.3.10: n1_16
+// SPDX-License-Identifier: GPL-2.0-or-later
+void radix16(
+    in float ri[16],
+    in float ii[16],
+    out float ro[16],
+    out float io[16]
+){
+const float KP382683432=+0.382683432365089771728459984030398866761344562;
+const float KP923879532=+0.923879532511286756128183189396788286822416626;
+const float KP707106781=+0.707106781186547524400844362104849039284835938;
+
+	       precise float T7, T1R, T25, TC, TN, T1x, T1H, T1l, Tt, T22, T2h, T1b, T1g, T1E, T1Z;
+	       precise float T1D, Te, T1S, T26, TJ, TQ, T1m, T1n, TT, Tm, T1X, T2g, T10, T15, T1B;
+	       precise float T1U, T1A;
+	       {
+		    precise float T3, TL, Ty, T1k, T6, T1j, TB, TM;
+		    {
+			 precise float T1, T2, Tw, Tx;
+			 T1 = ri[0];
+			 T2 = ri[8];
+			 T3 = T1 + T2;
+			 TL = T1 - T2;
+			 Tw = ii[0];
+			 Tx = ii[8];
+			 Ty = Tw + Tx;
+			 T1k = Tw - Tx;
+		    }
+		    {
+			 precise float T4, T5, Tz, TA;
+			 T4 = ri[4];
+			 T5 = ri[12];
+			 T6 = T4 + T5;
+			 T1j = T4 - T5;
+			 Tz = ii[4];
+			 TA = ii[12];
+			 TB = Tz + TA;
+			 TM = Tz - TA;
+		    }
+		    T7 = T3 + T6;
+		    T1R = T3 - T6;
+		    T25 = Ty - TB;
+		    TC = Ty + TB;
+		    TN = TL - TM;
+		    T1x = TL + TM;
+		    T1H = T1k - T1j;
+		    T1l = T1j + T1k;
+	       }
+	       {
+		    precise float Tp, T17, T1f, T20, Ts, T1c, T1a, T21;
+		    {
+			 precise float Tn, To, T1d, T1e;
+			 Tn = ri[15];
+			 To = ri[7];
+			 Tp = Tn + To;
+			 T17 = Tn - To;
+			 T1d = ii[15];
+			 T1e = ii[7];
+			 T1f = T1d - T1e;
+			 T20 = T1d + T1e;
+		    }
+		    {
+			 precise float Tq, Tr, T18, T19;
+			 Tq = ri[3];
+			 Tr = ri[11];
+			 Ts = Tq + Tr;
+			 T1c = Tq - Tr;
+			 T18 = ii[3];
+			 T19 = ii[11];
+			 T1a = T18 - T19;
+			 T21 = T18 + T19;
+		    }
+		    Tt = Tp + Ts;
+		    T22 = T20 - T21;
+		    T2h = T20 + T21;
+		    T1b = T17 - T1a;
+		    T1g = T1c + T1f;
+		    T1E = T1f - T1c;
+		    T1Z = Tp - Ts;
+		    T1D = T17 + T1a;
+	       }
+	       {
+		    precise float Ta, TP, TF, TO, Td, TR, TI, TS;
+		    {
+			 precise float T8, T9, TD, TE;
+			 T8 = ri[2];
+			 T9 = ri[10];
+			 Ta = T8 + T9;
+			 TP = T8 - T9;
+			 TD = ii[2];
+			 TE = ii[10];
+			 TF = TD + TE;
+			 TO = TD - TE;
+		    }
+		    {
+			 precise float Tb, Tc, TG, TH;
+			 Tb = ri[14];
+			 Tc = ri[6];
+			 Td = Tb + Tc;
+			 TR = Tb - Tc;
+			 TG = ii[14];
+			 TH = ii[6];
+			 TI = TG + TH;
+			 TS = TG - TH;
+		    }
+		    Te = Ta + Td;
+		    T1S = TF - TI;
+		    T26 = Td - Ta;
+		    TJ = TF + TI;
+		    TQ = TO - TP;
+		    T1m = TR - TS;
+		    T1n = TP + TO;
+		    TT = TR + TS;
+	       }
+	       {
+		    precise float Ti, T11, TZ, T1V, Tl, TW, T14, T1W;
+		    {
+			 precise float Tg, Th, TX, TY;
+			 Tg = ri[1];
+			 Th = ri[9];
+			 Ti = Tg + Th;
+			 T11 = Tg - Th;
+			 TX = ii[1];
+			 TY = ii[9];
+			 TZ = TX - TY;
+			 T1V = TX + TY;
+		    }
+		    {
+			 precise float Tj, Tk, T12, T13;
+			 Tj = ri[5];
+			 Tk = ri[13];
+			 Tl = Tj + Tk;
+			 TW = Tj - Tk;
+			 T12 = ii[5];
+			 T13 = ii[13];
+			 T14 = T12 - T13;
+			 T1W = T12 + T13;
+		    }
+		    Tm = Ti + Tl;
+		    T1X = T1V - T1W;
+		    T2g = T1V + T1W;
+		    T10 = TW + TZ;
+		    T15 = T11 - T14;
+		    T1B = T11 + T14;
+		    T1U = Ti - Tl;
+		    T1A = TZ - TW;
+	       }
+	       {
+		    precise float Tf, Tu, T2j, T2k;
+		    Tf = T7 + Te;
+		    Tu = Tm + Tt;
+		    ro[8] = Tf - Tu;
+		    ro[0] = Tf + Tu;
+		    T2j = TC + TJ;
+		    T2k = T2g + T2h;
+		    io[8] = T2j - T2k;
+		    io[0] = T2j + T2k;
+	       }
+	       {
+		    precise float Tv, TK, T2f, T2i;
+		    Tv = Tt - Tm;
+		    TK = TC - TJ;
+		    io[4] = Tv + TK;
+		    io[12] = TK - Tv;
+		    T2f = T7 - Te;
+		    T2i = T2g - T2h;
+		    ro[12] = T2f - T2i;
+		    ro[4] = T2f + T2i;
+	       }
+	       {
+		    precise float T1T, T27, T24, T28, T1Y, T23;
+		    T1T = T1R + T1S;
+		    T27 = T25 - T26;
+		    T1Y = T1U + T1X;
+		    T23 = T1Z - T22;
+		    T24 = KP707106781 * (T1Y + T23);
+		    T28 = KP707106781 * (T23 - T1Y);
+		    ro[10] = T1T - T24;
+		    io[6] = T27 + T28;
+		    ro[2] = T1T + T24;
+		    io[14] = T27 - T28;
+	       }
+	       {
+		    precise float T29, T2d, T2c, T2e, T2a, T2b;
+		    T29 = T1R - T1S;
+		    T2d = T26 + T25;
+		    T2a = T1X - T1U;
+		    T2b = T1Z + T22;
+		    T2c = KP707106781 * (T2a - T2b);
+		    T2e = KP707106781 * (T2a + T2b);
+		    ro[14] = T29 - T2c;
+		    io[2] = T2d + T2e;
+		    ro[6] = T29 + T2c;
+		    io[10] = T2d - T2e;
+	       }
+	       {
+		    precise float TV, T1r, T1p, T1v, T1i, T1q, T1u, T1w, TU, T1o;
+		    TU = KP707106781 * (TQ - TT);
+		    TV = TN + TU;
+		    T1r = TN - TU;
+		    T1o = KP707106781 * (T1m - T1n);
+		    T1p = T1l - T1o;
+		    T1v = T1l + T1o;
+		    {
+			 precise float T16, T1h, T1s, T1t;
+			 T16 = FMA(KP923879532, T10, KP382683432 * T15);
+			 T1h = FNMS(KP923879532, T1g, KP382683432 * T1b);
+			 T1i = T16 + T1h;
+			 T1q = T1h - T16;
+			 T1s = FNMS(KP923879532, T15, KP382683432 * T10);
+			 T1t = FMA(KP382683432, T1g, KP923879532 * T1b);
+			 T1u = T1s - T1t;
+			 T1w = T1s + T1t;
+		    }
+		    ro[11] = TV - T1i;
+		    io[11] = T1v - T1w;
+		    ro[3] = TV + T1i;
+		    io[3] = T1v + T1w;
+		    io[15] = T1p - T1q;
+		    ro[15] = T1r - T1u;
+		    io[7] = T1p + T1q;
+		    ro[7] = T1r + T1u;
+	       }
+	       {
+		    precise float T1z, T1L, T1J, T1P, T1G, T1K, T1O, T1Q, T1y, T1I;
+		    T1y = KP707106781 * (T1n + T1m);
+		    T1z = T1x + T1y;
+		    T1L = T1x - T1y;
+		    T1I = KP707106781 * (TQ + TT);
+		    T1J = T1H - T1I;
+		    T1P = T1H + T1I;
+		    {
+			 precise float T1C, T1F, T1M, T1N;
+			 T1C = FMA(KP382683432, T1A, KP923879532 * T1B);
+			 T1F = FNMS(KP382683432, T1E, KP923879532 * T1D);
+			 T1G = T1C + T1F;
+			 T1K = T1F - T1C;
+			 T1M = FNMS(KP382683432, T1B, KP923879532 * T1A);
+			 T1N = FMA(KP923879532, T1E, KP382683432 * T1D);
+			 T1O = T1M - T1N;
+			 T1Q = T1M + T1N;
+		    }
+		    ro[9] = T1z - T1G;
+		    io[9] = T1P - T1Q;
+		    ro[1] = T1z + T1G;
+		    io[1] = T1P + T1Q;
+		    io[13] = T1J - T1K;
+		    ro[13] = T1L - T1O;
+		    io[5] = T1J + T1K;
+		    ro[5] = T1L + T1O;
+	       }
+
+}
+
+
+// FFTW 3.3.10: n1_20
+// SPDX-License-Identifier: GPL-2.0-or-later
+void radix20(
+    in float ri[20],
+    in float ii[20],
+    out float ro[20],
+    out float io[20]
+){
+const float KP587785252=+0.587785252292473129168705954639072768597652438;
+const float KP951056516=+0.951056516295153572116439333379382143405698634;
+const float KP250000000=+0.250000000000000000000000000000000000000000000;
+const float KP559016994=+0.559016994374947424102293417182819058860154590;
+
+	       precise float T7, T2Q, T3h, TD, TP, T1U, T2l, T1d, Tt, TA, TB, T2w, T2z, T2S, T35;
+	       precise float T36, T3f, TH, TI, TJ, T15, T1a, T1b, T1s, T1x, T1W, T29, T2a, T2j, T1h;
+	       precise float T1i, T1j, Te, Tl, Tm, T2D, T2G, T2R, T32, T33, T3e, TE, TF, TG, TU;
+	       precise float TZ, T10, T1D, T1I, T1V, T26, T27, T2i, T1e, T1f, T1g;
+	       {
+		    precise float T3, T1Q, TN, T2O, T6, TO, T1T, T2P;
+		    {
+			 precise float T1, T2, TL, TM;
+			 T1 = ri[0];
+			 T2 = ri[10];
+			 T3 = T1 + T2;
+			 T1Q = T1 - T2;
+			 TL = ii[0];
+			 TM = ii[10];
+			 TN = TL - TM;
+			 T2O = TL + TM;
+		    }
+		    {
+			 precise float T4, T5, T1R, T1S;
+			 T4 = ri[5];
+			 T5 = ri[15];
+			 T6 = T4 + T5;
+			 TO = T4 - T5;
+			 T1R = ii[5];
+			 T1S = ii[15];
+			 T1T = T1R - T1S;
+			 T2P = T1R + T1S;
+		    }
+		    T7 = T3 - T6;
+		    T2Q = T2O - T2P;
+		    T3h = T2O + T2P;
+		    TD = T3 + T6;
+		    TP = TN - TO;
+		    T1U = T1Q - T1T;
+		    T2l = T1Q + T1T;
+		    T1d = TO + TN;
+	       }
+	       {
+		    precise float Tp, T1o, T13, T2u, Ts, T14, T1r, T2v, Tw, T1t, T18, T2x, Tz, T19, T1w;
+		    precise float T2y;
+		    {
+			 precise float Tn, To, T11, T12;
+			 Tn = ri[8];
+			 To = ri[18];
+			 Tp = Tn + To;
+			 T1o = Tn - To;
+			 T11 = ii[8];
+			 T12 = ii[18];
+			 T13 = T11 - T12;
+			 T2u = T11 + T12;
+		    }
+		    {
+			 precise float Tq, Tr, T1p, T1q;
+			 Tq = ri[13];
+			 Tr = ri[3];
+			 Ts = Tq + Tr;
+			 T14 = Tq - Tr;
+			 T1p = ii[13];
+			 T1q = ii[3];
+			 T1r = T1p - T1q;
+			 T2v = T1p + T1q;
+		    }
+		    {
+			 precise float Tu, Tv, T16, T17;
+			 Tu = ri[12];
+			 Tv = ri[2];
+			 Tw = Tu + Tv;
+			 T1t = Tu - Tv;
+			 T16 = ii[12];
+			 T17 = ii[2];
+			 T18 = T16 - T17;
+			 T2x = T16 + T17;
+		    }
+		    {
+			 precise float Tx, Ty, T1u, T1v;
+			 Tx = ri[17];
+			 Ty = ri[7];
+			 Tz = Tx + Ty;
+			 T19 = Tx - Ty;
+			 T1u = ii[17];
+			 T1v = ii[7];
+			 T1w = T1u - T1v;
+			 T2y = T1u + T1v;
+		    }
+		    Tt = Tp - Ts;
+		    TA = Tw - Tz;
+		    TB = Tt + TA;
+		    T2w = T2u - T2v;
+		    T2z = T2x - T2y;
+		    T2S = T2w + T2z;
+		    T35 = T2u + T2v;
+		    T36 = T2x + T2y;
+		    T3f = T35 + T36;
+		    TH = Tp + Ts;
+		    TI = Tw + Tz;
+		    TJ = TH + TI;
+		    T15 = T13 - T14;
+		    T1a = T18 - T19;
+		    T1b = T15 + T1a;
+		    T1s = T1o - T1r;
+		    T1x = T1t - T1w;
+		    T1W = T1s + T1x;
+		    T29 = T1o + T1r;
+		    T2a = T1t + T1w;
+		    T2j = T29 + T2a;
+		    T1h = T14 + T13;
+		    T1i = T19 + T18;
+		    T1j = T1h + T1i;
+	       }
+	       {
+		    precise float Ta, T1z, TS, T2B, Td, TT, T1C, T2C, Th, T1E, TX, T2E, Tk, TY, T1H;
+		    precise float T2F;
+		    {
+			 precise float T8, T9, TQ, TR;
+			 T8 = ri[4];
+			 T9 = ri[14];
+			 Ta = T8 + T9;
+			 T1z = T8 - T9;
+			 TQ = ii[4];
+			 TR = ii[14];
+			 TS = TQ - TR;
+			 T2B = TQ + TR;
+		    }
+		    {
+			 precise float Tb, Tc, T1A, T1B;
+			 Tb = ri[9];
+			 Tc = ri[19];
+			 Td = Tb + Tc;
+			 TT = Tb - Tc;
+			 T1A = ii[9];
+			 T1B = ii[19];
+			 T1C = T1A - T1B;
+			 T2C = T1A + T1B;
+		    }
+		    {
+			 precise float Tf, Tg, TV, TW;
+			 Tf = ri[16];
+			 Tg = ri[6];
+			 Th = Tf + Tg;
+			 T1E = Tf - Tg;
+			 TV = ii[16];
+			 TW = ii[6];
+			 TX = TV - TW;
+			 T2E = TV + TW;
+		    }
+		    {
+			 precise float Ti, Tj, T1F, T1G;
+			 Ti = ri[1];
+			 Tj = ri[11];
+			 Tk = Ti + Tj;
+			 TY = Ti - Tj;
+			 T1F = ii[1];
+			 T1G = ii[11];
+			 T1H = T1F - T1G;
+			 T2F = T1F + T1G;
+		    }
+		    Te = Ta - Td;
+		    Tl = Th - Tk;
+		    Tm = Te + Tl;
+		    T2D = T2B - T2C;
+		    T2G = T2E - T2F;
+		    T2R = T2D + T2G;
+		    T32 = T2B + T2C;
+		    T33 = T2E + T2F;
+		    T3e = T32 + T33;
+		    TE = Ta + Td;
+		    TF = Th + Tk;
+		    TG = TE + TF;
+		    TU = TS - TT;
+		    TZ = TX - TY;
+		    T10 = TU + TZ;
+		    T1D = T1z - T1C;
+		    T1I = T1E - T1H;
+		    T1V = T1D + T1I;
+		    T26 = T1z + T1C;
+		    T27 = T1E + T1H;
+		    T2i = T26 + T27;
+		    T1e = TT + TS;
+		    T1f = TY + TX;
+		    T1g = T1e + T1f;
+	       }
+	       {
+		    precise float T2s, TC, T2r, T2I, T2K, T2A, T2H, T2J, T2t;
+		    T2s = KP559016994 * (Tm - TB);
+		    TC = Tm + TB;
+		    T2r = FNMS(KP250000000, TC, T7);
+		    T2A = T2w - T2z;
+		    T2H = T2D - T2G;
+		    T2I = FNMS(KP587785252, T2H, KP951056516 * T2A);
+		    T2K = FMA(KP951056516, T2H, KP587785252 * T2A);
+		    ro[10] = T7 + TC;
+		    T2J = T2s + T2r;
+		    ro[14] = T2J - T2K;
+		    ro[6] = T2J + T2K;
+		    T2t = T2r - T2s;
+		    ro[2] = T2t - T2I;
+		    ro[18] = T2t + T2I;
+	       }
+	       {
+		    precise float T2V, T2T, T2U, T2N, T2Y, T2L, T2M, T2X, T2W;
+		    T2V = KP559016994 * (T2R - T2S);
+		    T2T = T2R + T2S;
+		    T2U = FNMS(KP250000000, T2T, T2Q);
+		    T2L = Tt - TA;
+		    T2M = Te - Tl;
+		    T2N = FNMS(KP587785252, T2M, KP951056516 * T2L);
+		    T2Y = FMA(KP951056516, T2M, KP587785252 * T2L);
+		    io[10] = T2Q + T2T;
+		    T2X = T2V + T2U;
+		    io[6] = T2X - T2Y;
+		    io[14] = T2Y + T2X;
+		    T2W = T2U - T2V;
+		    io[2] = T2N + T2W;
+		    io[18] = T2W - T2N;
+	       }
+	       {
+		    precise float T2Z, TK, T30, T38, T3a, T34, T37, T39, T31;
+		    T2Z = KP559016994 * (TG - TJ);
+		    TK = TG + TJ;
+		    T30 = FNMS(KP250000000, TK, TD);
+		    T34 = T32 - T33;
+		    T37 = T35 - T36;
+		    T38 = FMA(KP951056516, T34, KP587785252 * T37);
+		    T3a = FNMS(KP587785252, T34, KP951056516 * T37);
+		    ro[0] = TD + TK;
+		    T39 = T30 - T2Z;
+		    ro[12] = T39 - T3a;
+		    ro[8] = T39 + T3a;
+		    T31 = T2Z + T30;
+		    ro[4] = T31 - T38;
+		    ro[16] = T31 + T38;
+	       }
+	       {
+		    precise float T3g, T3i, T3j, T3d, T3m, T3b, T3c, T3l, T3k;
+		    T3g = KP559016994 * (T3e - T3f);
+		    T3i = T3e + T3f;
+		    T3j = FNMS(KP250000000, T3i, T3h);
+		    T3b = TE - TF;
+		    T3c = TH - TI;
+		    T3d = FMA(KP951056516, T3b, KP587785252 * T3c);
+		    T3m = FNMS(KP587785252, T3b, KP951056516 * T3c);
+		    io[0] = T3h + T3i;
+		    T3l = T3j - T3g;
+		    io[8] = T3l - T3m;
+		    io[12] = T3m + T3l;
+		    T3k = T3g + T3j;
+		    io[4] = T3d + T3k;
+		    io[16] = T3k - T3d;
+	       }
+	       {
+		    precise float T23, T1c, T24, T2c, T2e, T28, T2b, T2d, T25;
+		    T23 = KP559016994 * (T10 - T1b);
+		    T1c = T10 + T1b;
+		    T24 = FNMS(KP250000000, T1c, TP);
+		    T28 = T26 - T27;
+		    T2b = T29 - T2a;
+		    T2c = FMA(KP951056516, T28, KP587785252 * T2b);
+		    T2e = FNMS(KP587785252, T28, KP951056516 * T2b);
+		    io[5] = TP + T1c;
+		    T2d = T24 - T23;
+		    io[13] = T2d - T2e;
+		    io[17] = T2d + T2e;
+		    T25 = T23 + T24;
+		    io[1] = T25 - T2c;
+		    io[9] = T25 + T2c;
+	       }
+	       {
+		    precise float T2k, T2m, T2n, T2h, T2p, T2f, T2g, T2q, T2o;
+		    T2k = KP559016994 * (T2i - T2j);
+		    T2m = T2i + T2j;
+		    T2n = FNMS(KP250000000, T2m, T2l);
+		    T2f = TU - TZ;
+		    T2g = T15 - T1a;
+		    T2h = FMA(KP951056516, T2f, KP587785252 * T2g);
+		    T2p = FNMS(KP587785252, T2f, KP951056516 * T2g);
+		    ro[5] = T2l + T2m;
+		    T2q = T2n - T2k;
+		    ro[13] = T2p + T2q;
+		    ro[17] = T2q - T2p;
+		    T2o = T2k + T2n;
+		    ro[1] = T2h + T2o;
+		    ro[9] = T2o - T2h;
+	       }
+	       {
+		    precise float T1m, T1k, T1l, T1K, T1M, T1y, T1J, T1L, T1n;
+		    T1m = KP559016994 * (T1g - T1j);
+		    T1k = T1g + T1j;
+		    T1l = FNMS(KP250000000, T1k, T1d);
+		    T1y = T1s - T1x;
+		    T1J = T1D - T1I;
+		    T1K = FNMS(KP587785252, T1J, KP951056516 * T1y);
+		    T1M = FMA(KP951056516, T1J, KP587785252 * T1y);
+		    io[15] = T1d + T1k;
+		    T1L = T1m + T1l;
+		    io[11] = T1L - T1M;
+		    io[19] = T1L + T1M;
+		    T1n = T1l - T1m;
+		    io[3] = T1n - T1K;
+		    io[7] = T1n + T1K;
+	       }
+	       {
+		    precise float T1Z, T1X, T1Y, T1P, T21, T1N, T1O, T22, T20;
+		    T1Z = KP559016994 * (T1V - T1W);
+		    T1X = T1V + T1W;
+		    T1Y = FNMS(KP250000000, T1X, T1U);
+		    T1N = T1h - T1i;
+		    T1O = T1e - T1f;
+		    T1P = FNMS(KP587785252, T1O, KP951056516 * T1N);
+		    T21 = FMA(KP951056516, T1O, KP587785252 * T1N);
+		    ro[15] = T1U + T1X;
+		    T22 = T1Z + T1Y;
+		    ro[11] = T21 + T22;
+		    ro[19] = T22 - T21;
+		    T20 = T1Y - T1Z;
+		    ro[3] = T1P + T20;
+		    ro[7] = T20 - T1P;
+	       }
+
+}
+
+
+void main(){
+
+    uint b=gl_GlobalInvocationID.x;
+    if(b>=p.batches)return;
+
+    vec2 stageA[N];
+    vec2 stageB[N];
+
+    {
+        float ri[9];
+        float ii[9];
+        float ro[9];
+        float io[9];
+
+        for(uint a=0u;a<120u;++a){
+            for(uint k=0u;k<1u;++k){
+                for(uint j=0u;j<9u;++j){
+
+                    vec2 z=src.v[b*p.inputDistance+(a+120u*j)*p.inputStride];
+
+                    uint wi=(120u*j*k)%N;
+                    vec2 w=tw.v[wi];
+                    vec2 q=mulComplex(z,w);
+
+                    ri[j]=q.x;
+                    ii[j]=q.y;
+                }
+
+                radix9(ri,ii,ro,io);
+
+                for(uint t=0u;t<9u;++t){
+                    uint k2=k+t*1u;
+                    vec2 value=vec2(ro[t],io[t]);
+
+                    stageA[a*9u+k2]=value;
+}
+}
+}
+}
+
+    {
+        float ri[6];
+        float ii[6];
+        float ro[6];
+        float io[6];
+
+        for(uint a=0u;a<20u;++a){
+            for(uint k=0u;k<9u;++k){
+                for(uint j=0u;j<6u;++j){
+
+                    vec2 z=stageA[
+                        (a+20u*j)*9u+k
+                    ];
+
+                    uint wi=(20u*j*k)%N;
+                    vec2 w=tw.v[wi];
+                    vec2 q=mulComplex(z,w);
+
+                    ri[j]=q.x;
+                    ii[j]=q.y;
+                }
+
+                radix6(ri,ii,ro,io);
+
+                for(uint t=0u;t<6u;++t){
+                    uint k2=k+t*9u;
+                    vec2 value=vec2(ro[t],io[t]);
+
+                    stageB[a*54u+k2]=value;
+}
+}
+}
+}
+
+    {
+        float ri[20];
+        float ii[20];
+        float ro[20];
+        float io[20];
+
+        for(uint a=0u;a<1u;++a){
+            for(uint k=0u;k<54u;++k){
+                for(uint j=0u;j<20u;++j){
+
+                    vec2 z=stageB[
+                        (a+1u*j)*54u+k
+                    ];
+
+                    uint wi=(1u*j*k)%N;
+                    vec2 w=tw.v[wi];
+                    vec2 q=mulComplex(z,w);
+
+                    ri[j]=q.x;
+                    ii[j]=q.y;
+                }
+
+                radix20(ri,ii,ro,io);
+
+                for(uint t=0u;t<20u;++t){
+                    uint k2=k+t*54u;
+                    vec2 value=vec2(ro[t],io[t]);
+dst.v[b*p.outputDistance+k2*p.outputStride]=value;
+}
+}
+}
+}
+}

@@ -1,0 +1,7 @@
+#version 450
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer R {float r[];};
+layout(set=0,binding=1,std430) readonly buffer T {float t[];};
+layout(set=0,binding=2,std430) writeonly buffer F {vec2 f[];};
+layout(push_constant) uniform P {uint w;uint h;} p;
+void main(){uint i=(gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x)*64u+gl_LocalInvocationID.x;if(i>=p.w*p.h)return;uint x=i/p.h,y=i%p.h;uint j=y*p.w+x;precise float d=t[j]-r[j];f[i]=vec2(d,0.0);}

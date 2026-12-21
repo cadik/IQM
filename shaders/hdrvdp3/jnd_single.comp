@@ -1,0 +1,52 @@
+#version 450
+// JND per-pixel: pupil = lmsr[c]*pupil_reduction; query = log10(clamp(pupil,low,high)); sample LUT.
+// LMSR layout: 4 planes * N, plane order L,M,S,R. Output: 3 planes * N (L,M,R) + response N.
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer LMSR { float v[]; } lmsr;
+layout(set=0,binding=1,std430) readonly buffer LUTLog { float v[]; } lutLog;
+layout(set=0,binding=2,std430) readonly buffer LUTCone { float v[]; } lutCone;
+layout(set=0,binding=3,std430) readonly buffer LUTRod { float v[]; } lutRod;
+layout(set=0,binding=4,std430) writeonly buffer OutCh { float v[]; } outCh;
+layout(set=0,binding=5,std430) writeonly buffer OutResp { float v[]; } outResp;
+layout(push_constant) uniform P {
+    uint count;
+    uint pixels;
+    float pupilReduction;
+    float low;
+    float high;
+    uint lutSize;
+    uint r0; uint r1;
+} pc;
+float sampleLut(float query, bool rod) {
+    // Match sample_single: compare float query against float(lut.log_luminance node)
+    uint lo = 0u;
+    uint hi = pc.lutSize;
+    while (lo < hi) {
+        uint mid = (lo + hi) >> 1u;
+        float node = lutLog.v[mid];
+        if (query < node) hi = mid; else lo = mid + 1u;
+    }
+    uint i = clamp(int(lo) - 1, 0, int(pc.lutSize) - 2);
+    uint i1 = i + 1u;
+    float x0 = lutLog.v[i];
+    float x1 = lutLog.v[i1];
+    float y0 = rod ? lutRod.v[i] : lutCone.v[i];
+    float y1 = rod ? lutRod.v[i1] : lutCone.v[i1];
+    float slope = (y1 - y0) / (x1 - x0);
+    float offset = query - x0;
+    return slope * offset + y0;
+}
+const float LOG10_INV = 0.43429448190325182765;
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.count) return;
+    uint N = pc.pixels;
+    // channel 0 -> L (plane 0), channel 1 -> M (plane 1), channel 2 -> R (plane 3), rod for ch2
+    float l = sampleLut(log(clamp(lmsr.v[i] * pc.pupilReduction, pc.low, pc.high)) * LOG10_INV, false);
+    float m = sampleLut(log(clamp(lmsr.v[N + i] * pc.pupilReduction, pc.low, pc.high)) * LOG10_INV, false);
+    float r = sampleLut(log(clamp(lmsr.v[3u * N + i] * pc.pupilReduction, pc.low, pc.high)) * LOG10_INV, true);
+    outCh.v[i] = l;
+    outCh.v[N + i] = m;
+    outCh.v[2u * N + i] = r;
+    outResp.v[i] = (l + m) + r;
+}

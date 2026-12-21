@@ -1,0 +1,80 @@
+#version 450
+#extension GL_ARB_gpu_shader_fp64 : require
+
+layout(local_size_x=256) in;
+
+layout(std430,binding=0) readonly buffer Input {
+    double inputValues[];
+};
+
+layout(std430,binding=1) writeonly buffer Output {
+    double outputValues[];
+};
+
+layout(push_constant) uniform Parameters {
+    uint count;
+} pc;
+
+shared double partial[256];
+
+double negativeInfinity()
+{
+    return -packDouble2x32(
+        uvec2(0u,0x7ff00000u));
+}
+
+double maximumValue(double a,double b)
+{
+    if(isnan(a))
+        return a;
+
+    if(isnan(b))
+        return b;
+
+    return max(a,b);
+}
+
+void main()
+{
+    uint lane=gl_LocalInvocationID.x;
+
+    uint group=
+        gl_WorkGroupID.y*gl_NumWorkGroups.x+
+        gl_WorkGroupID.x;
+
+    uint base=group*512u+lane;
+
+    double value=negativeInfinity();
+
+    if(base<pc.count)
+        value=inputValues[base];
+
+    uint second=base+256u;
+
+    if(second<pc.count)
+        value=maximumValue(
+            value,inputValues[second]);
+
+    partial[lane]=value;
+
+    barrier();
+
+    for(uint stride=128u;
+        stride>0u;
+        stride>>=1u)
+    {
+        if(lane<stride)
+        {
+            partial[lane]=maximumValue(
+                partial[lane],
+                partial[lane+stride]);
+        }
+
+        barrier();
+    }
+
+    uint groups=(pc.count+511u)/512u;
+
+    if(lane==0u && group<groups)
+        outputValues[group]=partial[0];
+}

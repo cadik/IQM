@@ -1,0 +1,13 @@
+#version 450
+layout(local_size_x=16,local_size_y=16) in;
+layout(set=0,binding=0,std430) readonly buffer Input { vec2 v[]; } src;
+layout(set=0,binding=1,std430) writeonly buffer Output { float v[]; } dst;
+layout(push_constant) uniform P { uint pw; uint ph; uint w; uint h; } p;
+// Crop top-left w*h from column-major complex buffer, clamp, write row-major plane.
+void main(){
+  uint x=gl_GlobalInvocationID.x; uint y=gl_GlobalInvocationID.y;
+  if(x>=p.w||y>=p.h) return;
+  float reconstructed = src.v[x*p.ph + y].x;
+  float result = clamp(reconstructed, 1e-5, 1e10);
+  dst.v[y*p.w + x] = result;
+}

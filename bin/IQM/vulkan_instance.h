@@ -17,9 +17,12 @@ namespace IQM::Bin {
 
     class VulkanInstance : public IQM::VulkanInstance {
     public:
-        VulkanInstance();
+        VulkanInstance(bool enableValidation = false,
+                       const std::string& preferredDevice = "", bool requireFloat64 = false);
 
         std::string selectedDevice;
+        bool float64Enabled = false;
+        bool syncValidationEnabled = false;
 
         vk::raii::Context context;
         vk::raii::Instance instance = VK_NULL_HANDLE;
@@ -33,6 +36,9 @@ namespace IQM::Bin {
         std::shared_ptr<vk::raii::CommandPool> commandPoolTransfer = VK_NULL_HANDLE;
         std::shared_ptr<vk::raii::CommandBuffer> cmd_buffer = VK_NULL_HANDLE;
         std::shared_ptr<vk::raii::CommandBuffer> cmd_bufferTransfer = VK_NULL_HANDLE;
+        vk::raii::DebugUtilsMessengerEXT debugMessenger = VK_NULL_HANDLE;
+        uint32_t validationErrors = 0;
+        uint32_t validationWarnings = 0;
 
         const vk::raii::Device* device() const override {return &_device;}
         const vk::raii::PhysicalDevice* physicalDevice() const override {return &_physicalDevice;}
@@ -43,9 +49,12 @@ namespace IQM::Bin {
         const std::shared_ptr<const vk::raii::Queue> queueTransfer() const override {return transferQueue;}
 
         void waitForFence(const vk::raii::Fence &fence) const override;
+        uint32_t validationErrorCount() const override { return validationErrors; }
+        uint32_t validationWarningCount() const override { return validationWarnings; }
     private:
-        void initQueues();
+        void initQueues(const std::string& preferredDevice, bool requireFloat64);
         static std::vector<const char *> getLayers();
+        void initDebugMessenger(bool enableValidation);
     };
 }
 

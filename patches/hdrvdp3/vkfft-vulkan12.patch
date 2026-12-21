@@ -1,0 +1,110 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 092c79c..6057b63 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -158,7 +158,23 @@ if(VkFFT_use_FP128_double_double)
+ 	target_link_libraries(${PROJECT_NAME} PUBLIC quadmath)
+ endif()
+ if(${VKFFT_BACKEND} EQUAL 0)
+-	find_package(glslang CONFIG)
++	if(IQM_GLSLANG_SOURCE_DIR)
++    set(glslang_FOUND FALSE)
++    set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
++    set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
++
++    if(NOT EXISTS "${IQM_GLSLANG_SOURCE_DIR}/CMakeLists.txt")
++        message(FATAL_ERROR "Selected glslang source missing")
++    endif()
++
++    message(STATUS "IQM_SELECTED_GLSLANG=${IQM_GLSLANG_SOURCE_DIR}")
++
++    add_subdirectory(
++        "${IQM_GLSLANG_SOURCE_DIR}"
++        "${CMAKE_CURRENT_BINARY_DIR}/glslang-selected"
++    )
++else()
++find_package(glslang CONFIG)
+ 	if (NOT ${glslang_FOUND})
+ 		set(ENABLE_OPT 0)
+ 		FetchContent_Declare(
+@@ -174,6 +190,7 @@ if(${VKFFT_BACKEND} EQUAL 0)
+ 		add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/glslang-main)
+ 	endif (NOT ${glslang_FOUND})
+ endif()
++endif()
+ 
+ add_library(VkFFT INTERFACE)
+ target_include_directories(VkFFT INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/vkFFT/)
+diff --git a/vkFFT/vkFFT/vkFFT_PlanManagement/vkFFT_API_handles/vkFFT_CompileKernel.h b/vkFFT/vkFFT/vkFFT_PlanManagement/vkFFT_API_handles/vkFFT_CompileKernel.h
+index 37a4644..3600177 100644
+--- a/vkFFT/vkFFT/vkFFT_PlanManagement/vkFFT_API_handles/vkFFT_CompileKernel.h
++++ b/vkFFT/vkFFT/vkFFT_PlanManagement/vkFFT_API_handles/vkFFT_CompileKernel.h
+@@ -159,8 +159,8 @@ static inline VkFFTResult VkFFT_CompileKernel(VkFFTApplication* app, VkFFTAxis*
+ 		default_resource.limits.general_variable_indexing = 1;
+ 		default_resource.limits.general_constant_matrix_vector_indexing = 1;
+ 
+-		glslang_target_client_version_t client_version = (app->configuration.halfPrecision) ? GLSLANG_TARGET_VULKAN_1_1 : GLSLANG_TARGET_VULKAN_1_0;
+-		glslang_target_language_version_t target_language_version = (app->configuration.halfPrecision) ? GLSLANG_TARGET_SPV_1_3 : GLSLANG_TARGET_SPV_1_0;
++		glslang_target_client_version_t client_version = GLSLANG_TARGET_VULKAN_1_2;
++		glslang_target_language_version_t target_language_version = GLSLANG_TARGET_SPV_1_5;
+ 		glslang_input_t input =
+ 		{
+ 			GLSLANG_SOURCE_GLSL,
+@@ -256,7 +256,56 @@ static inline VkFFTResult VkFFT_CompileKernel(VkFFTApplication* app, VkFFTAxis*
+ 	VkShaderModuleCreateInfo createInfo = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+ 	createInfo.pCode = code;
+ 	createInfo.codeSize = codeSize;
+-	res = vkCreateShaderModule(app->configuration.device[0], &createInfo, 0, &pipelineShaderStageCreateInfo.module);
++	/* MAP107W_DYNAMIC_SHADER_CAPTURE_BEGIN */
++    {
++        const char* dumpDir = getenv("IQM_VKFFT_DUMP_DIR");
++
++        if (dumpDir && dumpDir[0]) {
++            static unsigned dumpIndex = 0;
++            const unsigned index = ++dumpIndex;
++
++            char filename[4096];
++
++            snprintf(
++                filename,
++                sizeof(filename),
++                "%s/vkfft_%06u_%llu.spv", dumpDir, index, (unsigned long long)codeSize
++            );
++
++            FILE* binaryFile = fopen(filename, "wb");
++
++            if (binaryFile) {
++                fwrite(code, 1, codeSize, binaryFile);
++                fclose(binaryFile);
++            }
++
++            snprintf(
++                filename,
++                sizeof(filename),
++                "%s/vkfft_%06u_%llu.comp", dumpDir, index, (unsigned long long)codeSize
++            );
++
++            FILE* sourceFile = fopen(filename, "wb");
++
++            if (sourceFile) {
++                if (code0)
++                    fwrite(code0, 1, strlen(code0), sourceFile);
++
++                fclose(sourceFile);
++            }
++
++            printf(
++                "MAP107W_SHADER=%u BYTES=%llu\n",
++                index,
++                (unsigned long long)codeSize
++            );
++
++            fflush(stdout);
++        }
++    }
++/* MAP107W_DYNAMIC_SHADER_CAPTURE_END */
++
++res = vkCreateShaderModule(app->configuration.device[0], &createInfo, 0, &pipelineShaderStageCreateInfo.module);
+ 	if (res != VK_SUCCESS) {
+ 		free(code0);
+ 		code0 = 0;

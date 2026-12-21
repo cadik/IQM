@@ -1,0 +1,39 @@
+#version 450
+layout(local_size_x=8, local_size_y=8) in;
+layout(set=0,binding=0,std430) readonly buffer Input{float value[];}src;
+layout(set=0,binding=1,std430) writeonly buffer Output{float value[];}dst;
+layout(set=0,binding=2,std430) readonly buffer Filter{float value[];}coeff;
+layout(push_constant) uniform Push{
+    uint inW; uint inH; uint outW; uint outH;
+    uint kernel; uint step; uint normalizeExp; uint transposed;
+}p;
+int reflect1(int v,int n){
+    int period = 2*n - 2;
+    int r;
+    if (v >= 0) r = v % period;
+    else r = period - 1 - ((-v - 1) % period);
+    return r < n ? r : period - r;
+}
+void main(){
+    uint ox=gl_GlobalInvocationID.x; uint oy=gl_GlobalInvocationID.y;
+    if(ox>=p.outW||oy>=p.outH) return;
+    uint k=p.kernel; int radius=int(k/2); bool trans=p.transposed!=0u;
+    float sum=0.0;
+    uint tailInDim = trans ? p.inW : p.inH;
+    uint tailCoord = trans ? ox : oy;
+    bool useFma = (tailCoord * p.step) < ((tailInDim / 32u) * 32u);
+    for(uint ix=0u; ix<k; ++ix){
+        for(uint iy=0u; iy<k; ++iy){
+            int fx = int(k-1u - (trans ? iy : ix));
+            int fy = int(k-1u - (trans ? ix : iy));
+            int sx = reflect1(int(ox)*int(p.step) + fx - radius, int(p.inW));
+            int sy = reflect1(int(oy)*int(p.step) + fy - radius, int(p.inH));
+            float a = src.value[uint(sy)*p.inW + uint(sx)];
+            float b = coeff.value[uint(fy)*k + uint(fx)];
+            if(useFma) sum = fma(a,b,sum);
+            else { precise float product = a*b; sum = sum + product; }
+        }
+    }
+    float norm = ldexp(1.0f, int(p.normalizeExp));
+    dst.value[oy*p.outW + ox] = sum / norm;
+}

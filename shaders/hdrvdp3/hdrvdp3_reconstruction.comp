@@ -1,0 +1,157 @@
+#version 450
+#extension GL_ARB_gpu_shader_fp64 : require
+
+layout(local_size_x=64) in;
+
+layout(std430,set=0,binding=0) readonly buffer Input32 {
+    float v[];
+} input32;
+
+layout(std430,set=0,binding=1) readonly buffer Input64 {
+    double v[];
+} input64;
+
+layout(std430,set=0,binding=2) readonly buffer Filter {
+    double v[];
+} filterBuf;
+
+layout(std430,set=0,binding=3) readonly buffer Accumulator {
+    double v[];
+} accumulator;
+
+layout(std430,set=0,binding=4) writeonly buffer Output {
+    double v[];
+} outputBuf;
+
+layout(push_constant) uniform Push {
+    uint inputWidth;
+    uint inputHeight;
+    uint outputWidth;
+    uint outputHeight;
+    uint filterWidth;
+    uint filterHeight;
+    uint stride;
+    uint sourceIsDouble;
+    uint addAccumulator;
+    uint absoluteOutput;
+} pc;
+
+int reflect1(int p, int n)
+{
+    if(n <= 1)
+        return 0;
+
+    uint limit = uint(n - 1);
+    uint period = 2u * limit;
+
+    uint magnitude = uint(abs(p));
+    uint r = magnitude % period;
+
+    return int(r <= limit ? r : period - r);
+}
+
+double sampleExpanded(int x,int y)
+{
+    int rx=reflect1(x,int(pc.outputWidth));
+    int ry=reflect1(y,int(pc.outputHeight));
+
+    int s=int(pc.stride);
+
+    if(rx%s!=0 || ry%s!=0)
+        return 0.0LF;
+
+    uint ix=uint(rx/s);
+    uint iy=uint(ry/s);
+
+    if(ix>=pc.inputWidth || iy>=pc.inputHeight)
+        return 0.0LF;
+
+    uint index=iy*pc.inputWidth+ix;
+
+    if(pc.sourceIsDouble!=0u)
+        return input64.v[index];
+
+    return double(input32.v[index]);
+}
+
+void main()
+{
+    uint groupIndex =
+        gl_WorkGroupID.y*gl_NumWorkGroups.x+
+        gl_WorkGroupID.x;
+
+    uint i=groupIndex*64u+gl_LocalInvocationID.x;
+
+    uint count=pc.outputWidth*pc.outputHeight;
+
+    if(i>=count)
+        return;
+
+    int x=int(i%pc.outputWidth);
+    int y=int(i/pc.outputWidth);
+
+    int cx=int(pc.filterWidth/2u);
+    int cy=int(pc.filterHeight/2u);
+
+    // Match the reference convolution dimension ordering.
+    uint paddedWidth =
+        pc.outputWidth + pc.filterWidth - 1u;
+
+    uint paddedHeight =
+        pc.outputHeight + pc.filterHeight - 1u;
+
+    bool reordered = paddedWidth > paddedHeight;
+
+    uint vectorLength =
+        reordered ? pc.outputWidth : pc.outputHeight;
+
+    uint vectorIndex =
+        reordered ? uint(x) : uint(y);
+
+    uint fusedPrefix = (vectorLength / 16u) * 16u;
+
+    bool useFma = vectorIndex < fusedPrefix;
+
+    uint outerCount =
+        reordered ? pc.filterHeight : pc.filterWidth;
+
+    uint innerCount =
+        reordered ? pc.filterWidth : pc.filterHeight;
+
+    precise double sum=0.0LF;
+
+    for(uint outer=0u;outer<outerCount;++outer)
+    {
+        for(uint inner=0u;inner<innerCount;++inner)
+        {
+            uint fx = reordered ? inner : outer;
+            uint fy = reordered ? outer : inner;
+
+            int sx=x+cx-int(fx);
+            int sy=y+cy-int(fy);
+
+            precise double value=sampleExpanded(sx,sy);
+
+            precise double coefficient=
+                filterBuf.v[fy*pc.filterWidth+fx];
+
+            if(useFma)
+            {
+                sum=fma(value,coefficient,sum);
+            }
+            else
+            {
+                precise double product=value*coefficient;
+                sum=sum+product;
+            }
+        }
+    }
+
+    if(pc.addAccumulator!=0u)
+        sum=sum+accumulator.v[i];
+
+    if(pc.absoluteOutput!=0u)
+        sum=abs(sum);
+
+    outputBuf.v[i]=sum;
+}

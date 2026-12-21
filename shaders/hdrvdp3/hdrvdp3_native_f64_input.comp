@@ -1,0 +1,7 @@
+#version 450
+#extension GL_ARB_gpu_shader_fp64 : require
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer Source { double src[]; };
+layout(std430,binding=1) writeonly buffer Destination { float dst[]; };
+layout(push_constant) uniform Params { uint count; } pc;
+void main(){uint i=(gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x)*64u+gl_LocalInvocationID.x;if(i<pc.count)dst[i]=float(src[i]);}

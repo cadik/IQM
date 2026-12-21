@@ -6,3 +6,20 @@ shaders_out/***.*
 shaders_out/***/*.inc
 *.spv
 .directory
+/build/
+
+# Local build and numerical validation artifacts (retain on disk).
+/build-vs2026/
+/build-hdrvdp3/
+/validation/
+/CMakeFiles/
+/CMakeCache.txt
+/*.obj
+/*.exe
+/*.log
+
+# Local diagnostic build directories
+/build-*/
+
+# Generated shader binaries
+/shaders_out/

@@ -1,0 +1,7 @@
+#version 450
+layout(local_size_x=64) in;
+layout(set=0,binding=0,std430) readonly buffer LMSR {float v[];} lmsr;
+layout(set=0,binding=1,std430) writeonly buffer O {float output_value[];} dst;
+layout(push_constant) uniform P {uint count;} p;
+void main(){uint i=(gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x)*64+gl_LocalInvocationID.x;
+ if(i>=p.count)return; precise float sum=lmsr.v[i]+lmsr.v[p.count+i]; dst.output_value[i]=sum;}

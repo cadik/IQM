@@ -1,0 +1,2 @@
+patches/hdrvdp3/*.patch text eol=lf
+data/hdrvdp3/model/*.csv text eol=lf
