@@ -179,6 +179,57 @@ The 513-case validation can be reproduced with the portable runner in `scripts/h
 | LPIPS | Storage-buffer alignment errors; finite score |
 | SVD | Descriptor-pool validation issue; finite score |
 
-The upstream runtime comparison could not be completed due to Windows build and dependency-linking incompatibilities. The issues cannot conclusively be classified as pre-existing defects or regressions. Smoke tests are not full numerical acceptance tests.
+The upstream runtime comparison was subsequently completed
+using upstream commit bef5c58deff043a63530482f1a1eba2100104c58
+with local Windows compatibility adjustments required to
+build the baseline. All six existing metrics reproduced the
+same displayed scores or non-finite result on identical
+benchmark inputs using Intel Arc Pro Graphics.
+
+The baseline reproduced the same two FSIM storage-buffer
+alignment errors, four LPIPS storage-buffer alignment errors,
+and one SVD descriptor-pool validation warning. No new
+regression was observed under these test conditions.
+Smoke tests are not full numerical acceptance tests.
 
 When LPIPS is enabled, the IQM build copies `lpips.dat` beside the executable. This does not establish equivalent packaging for IQM-profile.
+
+### Independent delivery verification
+
+A fresh delivery checkout was built successfully on Windows
+using the documented dependency and shader preparation
+procedure.
+
+An independent numerical smoke test used the LIVE HDR
+Bonfire case at frame 0, with a 4K reference and a 1080p
+6 Mbps distorted input. The decoded input SHA-256 hashes
+matched those used during the original validation.
+
+All seven evaluated scalar and map outputs satisfied the
+numerical acceptance criterion against the official
+HDR-VDP-3 v3.0.7 reference. Q, Q_JOD and C_map were
+bitwise identical for this case.
+
+### Runtime metadata interpretation
+
+Runtime fields such as numerical_parity_verified,
+official_reference_parity_verified and
+full_gpu_acceptance_pending are conservative execution
+metadata. A standalone Vulkan invocation does not execute
+the official reference implementation and therefore cannot
+independently establish numerical parity.
+
+Numerical acceptance is established separately by the
+reference comparison procedure and its validation reports.
+
+### Third-party licensing
+
+The implementation includes third-party spectral model data,
+FFTW-derived FFT shader code and reference test sources.
+Their redistribution terms and copyright notices are
+retained in the corresponding source directories.
+
+In particular, FFTW-derived shader code is accompanied by
+GPL licensing notices. Compatibility with the intended
+licensing and distribution terms of the complete IQM
+repository requires maintainer review before integration.
