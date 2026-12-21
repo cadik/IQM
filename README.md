@@ -187,3 +187,60 @@ b2c8993ee2223dae1f5dcee40550fa15d27ca590
 ```
 
 Third-party shader license notices are provided in `shaders/deepjsd/`.
+
+### Numerical validation
+
+The Vulkan implementation was evaluated on all 3,000 image
+pairs of the TID2013 dataset against the CPU reference
+implementation. All evaluated pairs satisfied the numerical
+acceptance criterion.
+
+The rank correlation coefficients reported in the DeepJSD
+publication were reproduced to four decimal places:
+
+| Criterion | Result |
+| --- | --- |
+| Evaluated image pairs | 3,000 |
+| Numerical acceptance | 3,000/3,000 |
+| SRCC | 0.8790 |
+| KRCC | 0.6973 |
+| Published PLCC reproduction | Not established |
+
+The reported PLCC value was not reproduced under the selected
+nonlinear calibration protocol. This is distinct from numerical
+agreement between the CPU reference and Vulkan implementation.
+
+Runtime execution records showed 121 compute dispatches per
+evaluation, no CPU metric fallback and no intermediate tensor
+readback. Only the final 8-byte result was read back to the host.
+
+An independent delivery build also reproduced the previously
+validated CPU reference score for TID2013 case tid_r13_d01_s3
+with bitwise equality at FP32 precision.
+
+### Integration and legacy compatibility
+
+Standalone and combined builds were verified on Windows
+using MSVC and Vulkan SDK 1.4.363.0.
+
+A regression smoke test was performed on the existing six
+IQM metrics using identical benchmark inputs and Intel Arc
+Pro Graphics. The comparison used upstream commit
+bef5c58deff043a63530482f1a1eba2100104c58 with local Windows
+compatibility adjustments required to build the baseline.
+
+| Metric | Baseline and delivery result |
+| --- | --- |
+| PSNR | 26.5499 dB |
+| SSIM | 0.693993 |
+| FLIP | 0.124449 |
+| FSIM | Non-finite result; two storage-buffer alignment errors |
+| LPIPS | 0.428357; four storage-buffer alignment errors |
+| SVD | 2.14576; one descriptor-pool validation warning |
+
+The observed legacy issues were reproduced in the baseline.
+No new regression was observed in this smoke test. These
+results do not constitute exhaustive validation of the
+existing metrics.
+
+Linux execution has not been verified.
